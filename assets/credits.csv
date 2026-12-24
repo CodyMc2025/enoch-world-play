@@ -1,0 +1,17 @@
+game_path,creator,source_url,license,notice_path,changes
+src/vendor/three.min.js,Three.js Authors,https://github.com/mrdoob/three.js/tree/r160,MIT,src/vendor/THREE-LICENSE.txt,Unmodified
+index.html#cursor,Ken Vermette,https://github.com/KDE/breeze/tree/master/cursors/Breeze,GPL-2.0 (cursor directory COPYING),assets/breeze/COPYING,Unmodified inline SVG with original 4x4 hotspot
+src/game.js#step1,rubberduck,https://opengameart.org/content/100-cc0-sfx-2,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#step2,rubberduck,https://opengameart.org/content/100-cc0-sfx-2,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#wet1,rubberduck,https://opengameart.org/content/100-cc0-sfx-2,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#wet2,rubberduck,https://opengameart.org/content/100-cc0-sfx-2,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#splash1,rubberduck,https://opengameart.org/content/100-cc0-sfx,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#splash2,rubberduck,https://opengameart.org/content/100-cc0-sfx,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#hit1,rubberduck,https://opengameart.org/content/100-cc0-sfx-2,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#hit2,rubberduck,https://opengameart.org/content/100-cc0-sfx-2,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#snap,rubberduck,https://opengameart.org/content/100-cc0-sfx-2,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#crumple,rubberduck,https://opengameart.org/content/100-cc0-sfx,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#metal,rubberduck,https://opengameart.org/content/100-cc0-sfx-2,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#pop,rubberduck,https://opengameart.org/content/100-cc0-sfx,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#impact,rubberduck,https://opengameart.org/content/100-cc0-sfx,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
+src/game.js#gravel,rubberduck,https://opengameart.org/content/100-cc0-sfx-2,CC0-1.0,,"Mono 24 kHz PCM with trimmed leading silence, peak normalization and edge fades. Base64 inline for offline play."
