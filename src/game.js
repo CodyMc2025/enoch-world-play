@@ -2,6 +2,21 @@
 // same triangles for drawing, collision, blade roots and camera clearance.
 (function(W){
   const {sin,cos,abs,floor,hypot,max}=Math;
+  // Only world generation draws from this stream. Rendering and gameplay
+  // cannot change the next location by consuming unrelated random numbers.
+  W.worldRoll=Math.random;
+  if(typeof location!=='undefined'){
+    const url=new URL(location.href);
+    W.newSeed=()=>String(Math.floor(Math.random()*1000000000)).padStart(9,'0');
+    W.requestedSeed=(url.searchParams.get('seed')||'').trim().slice(0,48);
+    W.seed=W.requestedSeed||W.newSeed();
+    let state=2166136261;
+    for(const c of W.seed)state=Math.imul(state^c.codePointAt(0),16777619);
+    W.worldRoll=()=>{
+      state=(Math.imul(state,1664525)+1013904223)>>>0;
+      return state/4294967296;
+    };
+  }
   const size=256,step=8,span=size*step,heights=new Float32Array(size*size);
   const wrap=x=>x-span*floor(x/span+.5);
   const hash=(x,z)=>{
@@ -20,7 +35,7 @@
   const heightScale=.5,summits=[];
   // Lake beds use the same triangles as walking and camera collision.
   const waterLevel=-.32;
-  const passRoll=Math.random(),turn=Math.floor(Math.random()*4)*Math.PI/2;
+  const passRoll=W.worldRoll(),turn=Math.floor(W.worldRoll()*4)*Math.PI/2;
   // Rotate the five basins as a group to keep the beaches separate, then
   // vary each site on the terrain grid so the lake beds and water still match.
   const lakes=[
@@ -30,7 +45,7 @@
     [-110,146,72,39,.55,'winding'],
     [130,126,48,70,-.81,'forked']
   ].map(([x,z,w,h,a,shape])=>{
-    const jitter=()=>8*(floor(Math.random()*3)-1);
+    const jitter=()=>8*(floor(W.worldRoll()*3)-1);
     return [Math.round(x*cos(turn)-z*sin(turn))+jitter(),Math.round(x*sin(turn)+z*cos(turn))+jitter(),w,h,a+turn,shape];
   });
   function shoreline(u,v,shape){
@@ -124,11 +139,11 @@
   }
   // Only level the apron. The roof above the highway stays walkable.
   // Each site has headroom across all five lanes and a level approach.
-  const choose=options=>options[floor(Math.random()*options.length)];
+  const choose=options=>options[floor(W.worldRoll()*options.length)];
   const crossings=[[-48,-464,17],[-16,-464,22],[64,-424,14],[80,-424,13],
     [112,-440,16],[120,-432,16],[144,-448,24],[224,-440,15],[240,-432,9]];
   const [px,pz,py]=crossings[floor(passRoll*crossings.length)];
-  const pass={x:px,z:pz,y:py,mouth:32,inside:false,traffic:Math.random()*3.2};
+  const pass={x:px,z:pz,y:py,mouth:32,inside:false,traffic:W.worldRoll()*3.2};
   const index=(x,z)=>(z/step+128)*size+x/step+128;
   // Feather the walkable landings into the original grade on every side.
   function landing(x,z,halfX,halfZ,y,margin,back=-Infinity){
@@ -170,7 +185,7 @@
     waterfall([[-96,376],[104,416],[184,400]],-1,72)
   ];
   // Mirror the entire range together with its entrances and lake centers.
-  if(Math.random()<.5){
+  if(W.worldRoll()<.5){
     for(let j=0;j<size;j++)for(let i=1;i<size/2;i++){
       const a=j*size+i,b=j*size+size-i;
       [heights[a],heights[b]]=[heights[b],heights[a]];
@@ -392,7 +407,7 @@
 // Spruce grow in loose stands on the level grass, away from rock.
 (function(W){
   W.spruce=function(scene,appleTrees=[],spruces=[]){
-    const T=THREE,rng=W.random(Math.floor(Math.random()*4294967296)),vertices=[],tones=[],groups=new Map();
+    const T=THREE,rng=W.random(Math.floor(W.worldRoll()*4294967296)),vertices=[],tones=[],groups=new Map();
     // Staggered tips give the overlapping boughs an uneven silhouette.
     function crown(base,tip,radius,shade,phase){
       const sides=16;
@@ -931,7 +946,7 @@
     return tree;
   }
   // Both the golden mushrooms and chicken of the woods keep a starter patch.
-  W.mushroomSites=function(trees,spruces,random=Math.random,limit=25){
+  W.mushroomSites=function(trees,spruces,random=W.worldRoll,limit=25){
     const nearby=t=>Math.hypot(t.x,t.z)<300&&!t.elfHome&&!t.hasShelf;
     const hosts=[trees[0]],apples=trees.slice(1).filter(nearby),evergreens=spruces.filter(nearby);
     while(hosts.length<limit&&(apples.length||evergreens.length)){
@@ -985,7 +1000,7 @@
       if(mane.instanceColor)mane.instanceColor.needsUpdate=true;
       golden.instanceMatrix.needsUpdate=mane.instanceMatrix.needsUpdate=true;
     }
-    function plant(spruces,random=Math.random){
+    function plant(spruces,random=W.worldRoll){
       patches.length=0;
       const hosts=W.mushroomSites(trees,spruces,random,40);
       const used=new Set(hosts);
@@ -1098,7 +1113,7 @@
     return worn;
   }
   const lifetime=300,moldLimit=7;
-  W.woods=function(scene,trees,spruces,random=Math.random,initialMoldy=5){
+  W.woods=function(scene,trees,spruces,random=W.worldRoll,initialMoldy=5){
     const geometry=brackets(),material=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
     const patches=[],moldy=spoiled(geometry);
     for(const host of W.mushroomSites(trees,spruces,random)){
@@ -1479,23 +1494,31 @@
     tube(torso,gold,0,.536,0,.151,.123,.11,.87);
     const head=group(torso,0,.768,-.028);
     head.name='Head';
+    const straps=group(torso);
     ball(head,skin,0,0,0,.159,.187,.162);
     ball(head,hair,0,.025,.06,.17,.178,.14);
     ball(head,skin,0,-.016,-.157,.024,.031,.026);
-    ball(head,canvas,0,.133,.004,.19,.149,.19);
-    tube(head,mint,0,.102,0,.192,.19,.067);
-    ball(head,gold,0,.29,.015,.05,.052,.05);
-    box(head,cream,.092,.104,-.171,.054,.037,.018).rotation.y=-.5;
+    const hat=group(head),cap=shade(0x16636a),band=shade(0x409a99);
+    hat.name='Hat';
+    ball(hat,cap,0,.133,.004,.19,.149,.19);
+    tube(hat,band,0,.102,0,.192,.19,.067);
+    const pom=ball(hat,gold,0,.29,.015,.05,.052,.05);
+    const visor=ball(hat,cap,0,.085,-.166,.17,.022,.157);
+    const brim=tube(hat,cap,0,.087,0,.326,.322,.027);
+    visor.visible=brim.visible=false;
+    const gloves=shade(0x1c2736),pocket=shade(0x673e2b);
+    box(hat,cream,.092,.104,-.171,.054,.037,.018).rotation.y=-.5;
     for(let s of [-1,1]){
       ball(head,skin,.152*s,-.012,.002,.037,.053,.03);
       ball(head,ink,.065*s,.002,-.149,.014,.021,.01);
       box(head,hair,.065*s,.043,-.148,.052,.012,.014).rotation.z=s*.11;
-      box(torso,ink,.159*s,.355,-.128,.055,.36,.032).rotation.z=s*-.12;
-      box(torso,sand,.15*s,.27,-.148,.058,.04,.02);
+      box(straps,ink,.159*s,.355,-.128,.055,.36,.032).rotation.z=s*-.12;
+      box(straps,sand,.15*s,.27,-.148,.058,.04,.02);
     }
     box(head,hair,0,-.08,-.143,.055,.009,.009);
     // Two-tone canvas rucksack with bedroll, buckles, side pouches and enamel mug.
     const pack=group(torso,0,.263,.199);
+    pack.name='Backpack';pack.visible=straps.visible=false;
     box(pack,ink,0,0,0,.354,.431,.129);
     box(pack,canvas,0,0,.078,.347,.408,.138);
     ball(pack,canvas,0,-.196,.069,.172,.042,.081);
@@ -1512,9 +1535,10 @@
     }
     tube(pack,cream,.199,.029,.065,.04,.036,.107);
     tube(pack,ink,.199,.09,.065,.031,.031,.022);
+    const roll=pack.children.filter(part=>part.position.y===.253);
     const leather=group(pack);
     leather.name='Leather backpack';
-    box(leather,shoe,0,-.048,.21,.346,.268,.117);
+    box(leather,pocket,0,-.048,.21,.346,.268,.117);
     box(leather,sand,0,.044,.258,.355,.112,.041);
     for(const side of [-1,1]){
       box(leather,strap,.109*side,-.052,.282,.041,.216,.017);
@@ -1541,10 +1565,10 @@
       tube(arm,gold,0,-.143,0,.099,.096,.038);
       ball(elbow,jacket,0,0,0,.084,.079,.088);
       tube(elbow,jacket,0,-.125,0,.085,.065,.252);
-      tube(elbow,ink,0,-.245,0,.068,.065,.057);
+      tube(elbow,gloves,0,-.245,0,.068,.065,.057);
       const glove=group(elbow);
-      ball(glove,ink,0,-.321,0,.064,.088,.066);
-      ball(glove,ink,-s*.033,-.294,-.05,.035,.048,.04);
+      ball(glove,gloves,0,-.321,0,.064,.088,.066);
+      ball(glove,gloves,-s*.033,-.294,-.05,.035,.048,.04);
       arm.name=s===1?'Right arm':'Left arm';
       const wing=W.wing(s,1.18);
       wing.name=s>0?'Right feathered arm':'Left feathered arm';
@@ -1597,7 +1621,7 @@
     held.position.set(-.04,-.397,.025);
     held.rotation.z=PI;
     // Mold starts near the mouth and shoulders, then spreads down the clothes.
-    const mildew=group(pack);
+    const mildew=group(torso,0,.263,0);
     mildew.name='Mold';
     const spots=[],lichen=shade(0xafd279),moss=shade(0x607c42);
     function spot(parent,x,y,z,size){
@@ -1650,7 +1674,10 @@
       root.position.copy(p);
       root.visible=!firstPerson;
       // Keep the bedroll clear of the swimmer’s face in third person.
-      pack.visible=!swimming;leather.visible=!!vitals.backpack;
+      pack.visible=straps.visible=!!vitals.backpack;
+      hat.visible=wearHat&&!vitals.armour?.[0];
+      pack.scale.setScalar(swimming?.77:1);
+      mildew.position.z=pack.visible?.24:-.056;
       lion.root.visible=vitals.lion;
       if(vitals.lion)lion.update(travel,swimming,airborne);
       hips.visible=!vitals.small&&!vitals.lion;
@@ -1729,8 +1756,9 @@
       root.rotation.y=heading;
       if(wings.visible)wings.rotation.y=feeding?0:vitals.wingYaw-heading;
       if(bird.root.visible||vitals.lion)return;
-      stride+=travel*2.74;
-      weight=T.MathUtils.damp(weight,moving?1:0,13,dt);
+      const running=dt>0&&travel>5*dt;
+      stride+=travel*(running?2.22:2.46);
+      weight=T.MathUtils.damp(weight,moving&&travel>0?1:0,10,dt);
       if(swimming){
         // Tread in place, then lean into alternating arm pulls and flutter kicks.
         stroke+=dt*(2.45+3.3*weight);
@@ -1760,22 +1788,22 @@
       const ground=floor(p.x,p.z);
       const rise=airborne?0:floor(p.x-.35*sin(heading),p.z-.35*cos(heading))-ground;
       torso.rotation.x=-.095*weight-T.MathUtils.clamp(rise,-.04,.22);
-      torso.rotation.y=.108*cos(stride)*step;
+      torso.rotation.y=(running?.095:.059)*cos(stride)*step;
       head.rotation.set(-torso.rotation.x*.6,-torso.rotation.y*.7,0);
-      hips.position.y=.884-.045*step*cos(stride*2)-min(.16,Math.abs(rise)*.32);
+      hips.position.y=.884-(running?.038:.019)*step*cos(stride*2)-min(.16,Math.abs(rise)*.32);
       for(const {s,thigh,shin,foot,arm,elbow} of limbs){
         const phase=stride+(s<0?PI:0);
         const reach=airborne?.2*s:.3*step*sin(phase);
         const lateral=.115*s;
         const x=p.x+lateral*cos(heading)-reach*sin(heading);
         const z=p.z-lateral*sin(heading)-reach*cos(heading);
-        const lift=airborne?(s>0?.22:.12):floor(x,z)-ground+.155*step*max(0,cos(phase));
+        const lift=airborne?(s>0?.22:.12):floor(x,z)-ground+(running?.145:.094)*step*max(0,cos(phase));
         const drop=max(.17,hips.position.y-.102-lift);
         const bend=Math.acos(T.MathUtils.clamp(Math.hypot(drop,reach)/.793,.06,1));
         thigh.rotation.x=Math.atan2(reach,drop)+bend;
         shin.rotation.x=-2*bend;
         foot.rotation.x=-thigh.rotation.x-shin.rotation.x+T.MathUtils.clamp(rise*1.8,-.56,.56);
-        arm.rotation.x=airborne?-.35:-.6*step*sin(phase)-.12;
+        arm.rotation.x=airborne?-.35:-(running?.54:.32)*step*sin(phase)-.12;
         arm.rotation.z=s*(airborne?.81:.126);
         elbow.rotation.x=.25+.35*weight;
       }
@@ -1804,7 +1832,25 @@
       root.rotation.set(0,0,0);
       for(const {arm} of limbs)arm.rotation.set(0,0,0);
     }
-    return {root,update,fall,reset};
+    const crop=ball(head,hair,0,.112,.005,.174,.105,.164);
+    crop.visible=false;
+    let wearHat=true;
+    function customize({Skin,Jacket,Pants,Hat,Gloves,Shoes,Pack,Style,Design},showBag){
+      skin.color.set(Skin);pants.color.set(Pants);
+      gloves.color.set(Gloves);shoe.color.set(Shoes);
+      canvas.color.set(Pack);mint.color.set(Pack).lerp(cream.color,.34);
+      pocket.color.set(Pack).multiplyScalar(.64);
+      pack.visible=straps.visible=showBag;
+      leather.visible=Design!=='Canvas';
+      for(const part of roll)part.visible=Design!=='Daypack';
+      pom.visible=Style==='Beanie';visor.visible=Style==='Cap';brim.visible=Style==='Ranger';
+      jacket.color.set(Jacket);orange.color.set(Jacket).lerp(cream.color,.14);
+      hat.visible=wearHat=Style!=='None';crop.visible=!wearHat;
+      cap.color.set(Hat);band.color.set(Hat).lerp(cream.color,.26);
+      for(const swatch of stained)swatch.clean.copy(swatch.material.color);
+      lastMold=-1;
+    }
+    return {root,update,fall,reset,customize};
   }
   W.hiker=hiker;
 })(Enoch);
@@ -2083,7 +2129,7 @@
     high:   {scale:1,   grass:1}
   };
   W.settings=function({pause,resume,redraw,release,sound}){
-    const panel=document.getElementById('settings');
+    const panel=document.getElementById('settings'),start=document.getElementById('start');
     const controls=W.controls();
     const speed=panel.querySelector('#mouseSpeed');
     const volume=panel.querySelector('#volume');
@@ -2146,7 +2192,7 @@
       const dialog=document.getElementById(id),button=document.getElementById(id+'Button');
       const inventory=dialog===bag;
       function open(){
-        if(panel.open||dialog.open||document.getElementById('death').open)return;
+        if(!start.hidden||panel.open||dialog.open||document.getElementById('death').open)return;
         if(inventory){
           release();
           render();
@@ -2170,6 +2216,7 @@
       dialog.querySelector(inventory?'#closeInventory':'#closeSettings').onclick=close;
       dialog.oncancel=e=>{e.preventDefault();close()};
       addEventListener('keydown',e=>{
+        if(!start.hidden)return;
         if(inventory&&dialog.open&&e.code==='Escape'){close();return}
         if(controls.action(e.code)===id&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.repeat){
           e.preventDefault();
@@ -2181,7 +2228,7 @@
     panel.querySelector('#resume').onclick=menu('settings',()=>select(tabs[0]));
     return {
       menu,controls,
-      get paused(){return panel.open},
+      get paused(){return !start.hidden||panel.open},
       get browsing(){return bag.open},
       get sensitivity(){return speed.valueAsNumber/100},
       get profile(){return profiles[quality]}
@@ -2200,7 +2247,7 @@
     let winded=false,cooldown=0,drowning=false,rotSeconds=null,winged=false,feathered=false,chicken=false;
     const foodSeconds=10*60,visionDuration=30;
     let visionSeconds=0,recovery=0;
-    let lion=false;
+    let lion=false,god=false;
     let fungus=false,cycle=0,wanderYaw=0;
     // Two seconds of involuntary movement in each ten seconds of play.
     function wander(dt){
@@ -2338,10 +2385,16 @@
         visionSeconds-=dt;
         if(visionSeconds<1e-7)levels.health=0;
       }
+      if(god){
+        levels.health=levels.hunger=levels.stamina=100;
+        winded=drowning=false;cooldown=0;
+        if(visionSeconds<1e-7)visionSeconds=0;
+      }
       if(levels.health<1e-7)levels.health=visionSeconds=0;
       display();
     }
     function block(){
+      if(god)return true;
       if(levels.stamina<10||!levels.health)return false;
       levels.stamina-=10;
       if(!levels.stamina){winded=true;cooldown=2}
@@ -2349,7 +2402,7 @@
       return true;
     }
     function hurt(damage){
-      if(damage<=0||!levels.health)return;
+      if(god||damage<=0||!levels.health)return;
       levels.health=Math.max(0,levels.health-damage);
       recovery=5;
       display();
@@ -2378,8 +2431,9 @@
     function dine(amount){
       levels.hunger=Math.min(100,levels.hunger+amount);display();
     }
-    return {rest,dine,armour:[],get protection(){return this.armour.reduce((sum,item)=>sum+(item?4*(1+item.tier):0),0)},
+    return {rest,dine,setGod(enabled){god=enabled},armour:[],get protection(){return this.armour.reduce((sum,item)=>sum+(item?4*(1+item.tier):0),0)},
       hit(damage){
+        if(god)return 0;
         const loss=Math.max(1,Math.round(damage*(1-this.protection/100)));
         hurt(loss);
         return loss;
@@ -2464,14 +2518,14 @@
     }
     return model(spots);
   }
-  // Spoilage starts after fifteen minutes, even in the backpack.
+  // Fruit ages outside the bag. Stored fruit keeps its state at pickup.
   function spoilage(seconds){
     return seconds<0?0:Math.min(1,.61+.39*seconds/rotten);
   }
   W.rot=(apple,now)=>apple.groundFruit?1:spoilage((apple.storedAt??now)-apple.rotsAt);
   W.expired=(item,now)=>!item.kind&&item.storedAt===undefined&&now>=item.rotsAt+rotten;
   W.orchard=function(scene){
-    const rng=W.random(Math.floor(Math.random()*4294967296)),bloom=W.random(Math.floor(Math.random()*4294967296)),trees=[],spawnDelay=5*60;
+    const rng=W.random(Math.floor(W.worldRoll()*4294967296)),bloom=W.random(Math.floor(W.worldRoll()*4294967296)),trees=[],spawnDelay=5*60;
     function plant(x,z){
       const rotation=trees.length?rng()*2*Math.PI:1.89+.34*rng(),fruit=[];
       for(let i=0;i<branches;i++){
@@ -2495,7 +2549,7 @@
     }
     // The clearing gets one of five starting drops. Sample four other trees
     // without replacement, independently of the branch growth pattern.
-    const drops=W.random(Math.floor(Math.random()*4294967296));
+    const drops=W.random(Math.floor(W.worldRoll()*4294967296));
     const available=trees.slice(1),starting=new Set([trees[0]]);
     while(starting.size<5)starting.add(available.splice(Math.floor(drops()*available.length),1)[0]);
     // Each empty ground slot has a 2% chance per five minutes. Sample the
@@ -2570,13 +2624,36 @@
         crumbs.setColorAt(crumbs.count++,flecks[i%flecks.length]);
       }
     }
+    // Keep the two oldest spoiled apples. A fallen apple has its own
+    // ground slot and does not count against the hanging fruit limit.
+    function limitRot(tree,now){
+      if(now<(tree.nextRotCheck??fresh))return;
+      const spoiled=[];
+      let next=Infinity;
+      for(const fruit of tree.fruit){
+        if(fruit.spawnAt!==undefined)continue;
+        const elapsed=now-fruit.born,age=elapsed<0?elapsed:elapsed%cycle;
+        if(age>=fresh)spoiled.push({fruit,age});
+        next=Math.min(next,now+(age>=fresh?cycle:fresh)-age);
+      }
+      if(spoiled.length>2){
+        spoiled.sort((a,b)=>b.age-a.age);
+        for(const {fruit,age} of spoiled.slice(2)){
+          fruit.born=now-age+fresh;
+          fruit.startSize=0;fruit.crumbled=fruit.born;
+        }
+      }
+      tree.nextRotCheck=next;
+    }
     let closest=null;
     function update(p,now){
       closest=null;
       crumbs.count=0;
       let count=0,spots=0,reach=2.4**2;
       for(const tree of trees){
-        if(tree.felled||(p.x-tree.x)**2+(p.z-tree.z)**2>90**2)continue;
+        if(tree.felled)continue;
+        limitRot(tree,now);
+        if((p.x-tree.x)**2+(p.z-tree.z)**2>90**2)continue;
         for(const fruit of tree.fruit){
           // Use game time so fruit ages even when distant and freezes in Settings.
           const groundFruit=fruit.spawnAt!==undefined;
@@ -2586,6 +2663,7 @@
           const elapsed=groundFruit?fresh:now-fruit.born;
           const age=elapsed%cycle;
           if(elapsed>=cycle)crumble(fruit,age);
+          else if(fruit.crumbled!==undefined)crumble(fruit,now-fruit.crumbled);
           const start=elapsed<cycle&&!groundFruit?fruit.startSize:0;
           const growthAge=age+start*Math.max(0,1-age/fresh);
           if(growthAge<15)continue;
@@ -3620,7 +3698,7 @@
     rock.build(root,'Limestone cliffs','limestone');
   }
   W.waterfalls=function(scene){
-    const secret=W.falls[Math.floor(Math.random()*W.falls.length)];
+    const secret=W.falls[Math.floor(W.worldRoll()*W.falls.length)];
     const sites=W.falls.map(site=>{
       const root=new T.Group(),rng=W.random(site.x*119);
       root.position.set(site.x,site.y,site.z);root.rotation.y=site.face===1?0:PI;
@@ -3674,7 +3752,7 @@
       new T.MeshLambertMaterial({flatShading:true}),limit);
     mesh.name='Loose rocks';mesh.frustumCulled=false;
     scene.add(mesh);
-    const rng=W.random(Math.floor(Math.random()*4294967296));
+    const rng=W.random(Math.floor(W.worldRoll()*4294967296));
     const shades=[0x687683,0xa5a496,0x8b877d,0x78858b,0x505764];
     function place(x,z){
       const scale=.215+rng()*.09,y=.52*scale;
@@ -3895,7 +3973,7 @@
   W.elves=function(scene,spruces,mushrooms){
     const sites=spruces.filter(t=>Math.hypot(t.x,t.z)<220&&Math.hypot(t.x-W.spawn.x,t.z-W.spawn.z)>38&&
       !W.ground(t.x,t.z+7)&&!spruces.some(u=>u!==t&&(t.x-u.x)**2+(t.z+1.4-u.z)**2<5.4**2));
-    const tree=sites[Math.floor(Math.random()*sites.length)]||
+    const tree=sites[Math.floor(W.worldRoll()*sites.length)]||
       spruces.find(t=>Math.hypot(t.x,t.z)<220&&!W.ground(t.x,t.z+7));
     tree.elfHome=true;
     const root=new T.Group(),shop=new T.Group();
@@ -4149,7 +4227,7 @@ Enoch.samples={
       side=3-side;
       const pitch=(side===1?.97:1.04)*(small?1.22:1);
       if(swimming)play('splash'+side,.28,pitch);
-      else play((wet?'wet':'step')+side,small?.24:sprint?.43:.32,pitch);
+      else play((wet?'wet':'step')+side,small?.10:sprint?.22:.115,pitch);
     }
     return {
       setVolume(value){volume=value;sync()},
@@ -4294,7 +4372,7 @@ Enoch.samples={
     return root;
   }
   W.farm=function(scene,forest,work,caves,sound){
-    const herd=[],rng=W.random(Math.floor(Math.random()*4294967296));
+    const herd=[],rng=W.random(Math.floor(W.worldRoll()*4294967296));
     const models=species.map((_,i)=>model(i));
     const clear=(x,z)=>W.ground(x,z)===0&&!forest.blocked(x,0,z,1.5)&&
       !work.blocked(x,.4,z,1.15)&&!caves.blocked(x,.45,z,1.3,false);
@@ -4943,7 +5021,7 @@ Enoch.samples={
     return root;
   }
   W.caves=function(scene,forest,sound,vitals,work,change){
-    const random=W.random(Math.floor(Math.random()*4294967296)),sites=[];
+    const random=W.random(Math.floor(W.worldRoll()*4294967296)),sites=[];
     const models=[entry(false),entry(true)];
     // Sample dry ground with a downhill approach. Keep existing events clear.
     function place(min,max,count,mountain=false,dungeon=false){
@@ -5368,6 +5446,115 @@ Enoch.samples={
 
 ;
 (function(W){
+  W.startScreen=function(hiker,preview,begin){
+    const get=id=>document.getElementById(id),screen=get('start'),play=get('play');
+    const seed=get('worldSeed'),active=get('activeSeed'),copy=get('copySeed');
+    seed.value=W.requestedSeed;
+    active.value=W.seed;
+    get('shuffleSeed').onclick=()=>{seed.value=W.newSeed()};
+    copy.onclick=async()=>{
+      active.select();
+      try{await navigator.clipboard.writeText(W.seed)}
+      catch{if(!document.execCommand('copy'))return}
+      copy.textContent='Copied';
+      setTimeout(()=>{copy.textContent='Copy'},1600);
+    };
+    const styles={
+      Skin:['#f6d4b8','#edb891','#c78159','#a96846','#744532','#48281f'],
+      Jacket:['#e74722','#f5ae2e','#359868','#3293df','#9957d2','#202638'],
+      Pants:['#303e55','#52758e','#5c7248','#8c5433','#ba944b','#242029'],
+      Gloves:['#1c2736','#9c5e29','#a72b27','#2b7984','#e3b247','#faf2da'],
+      Shoes:['#673e2b','#16212c','#ae3730','#257882','#cf912e','#faf2da'],
+      Style:['Beanie','Cap','Ranger','None'],
+      Hat:['#16636a','#b72c36','#efad2e','#405caf','#b75db6','#2f303c'],
+      Design:['Trail','Canvas','Daypack'],
+      Pack:['#16636a','#925229','#a82d2a','#476fab','#9558b5','#253240']
+    };
+    const names={
+      Skin:['Fair','Light','Tan','Bronze','Brown','Deep'],
+      Jacket:['Orange','Yellow','Green','Blue','Purple','Black'],
+      Pants:['Navy','Blue','Green','Brown','Sand','Black'],
+      Gloves:['Black','Brown','Red','Teal','Gold','White'],
+      Shoes:['Brown','Black','Red','Teal','Gold','White'],
+      Hat:['Teal','Red','Yellow','Blue','Purple','Black'],
+      Pack:['Teal','Brown','Red','Blue','Purple','Black']
+    };
+    const groups=[['Skin','Jacket','Pants','Gloves','Shoes'],['Style','Hat'],['Design','Pack']];
+    const styleKey='enoch-world.outfit',launchKey='enoch-world.launch';
+    let pending,saved;
+    try{
+      pending=JSON.parse(sessionStorage.getItem(launchKey));sessionStorage.removeItem(launchKey);
+      saved=JSON.parse(localStorage.getItem(styleKey));
+    }catch{}
+    const chosen={},buttons={},rows={},tabs=[...get('styleTabs').children];
+    const edit=get('customize'),wardrobe=get('wardrobe');
+    let front=true,tab=0;
+    function dress(){
+      const outfit={};
+      for(const [part,options] of Object.entries(styles)){
+        outfit[part]=options[chosen[part]];
+        rows[part].hidden=!groups[tab].includes(part);
+        buttons[part].forEach((button,i)=>button.setAttribute('aria-pressed',String(chosen[part]===i)));
+      }
+      tabs.forEach((button,i)=>button.setAttribute('aria-pressed',String(tab===i)));
+      hiker.customize(outfit,!wardrobe.hidden&&tab===2);
+      hiker.root.rotation.y=front?Math.PI-.16:-.16;
+      preview();
+    }
+    for(const [part,options] of Object.entries(styles)){
+      const index=saved?.[part];
+      chosen[part]=Number.isInteger(index)&&index>=0&&index<options.length?index:part==='Skin'?2:0;
+      const row=rows[part]=document.createElement('div');
+      row.setAttribute('role','group');row.setAttribute('aria-label',part);
+      if(names[part]){
+        const heading=document.createElement('span');heading.textContent=part;row.append(heading);
+      }else row.className='designs';
+      buttons[part]=options.map((value,i)=>{
+        const button=document.createElement('button');
+        button.title=names[part]?.[i]||value;
+        button.setAttribute('aria-label',part+' · '+button.title);
+        if(names[part])button.style.setProperty('--swatch',value);
+        else button.textContent=value;
+        button.onclick=()=>{
+          chosen[part]=i;dress();
+          try{localStorage.setItem(styleKey,JSON.stringify(chosen))}catch{}
+        };
+        row.append(button);return button;
+      });
+      get('colours').append(row);
+    }
+    tabs.forEach((button,i)=>button.onclick=()=>{tab=i;front=i!==2;dress()});
+    get('turnHiker').onclick=()=>{front=!front;dress()};
+    edit.onclick=()=>{
+      wardrobe.hidden=!wardrobe.hidden;
+      screen.classList.toggle('dressing',!wardrobe.hidden);
+      edit.textContent=wardrobe.hidden?'Customize':'Done';
+      front=wardrobe.hidden||tab!==2;dress();
+    };
+    dress();
+    edit.disabled=play.disabled=false;
+    play.querySelector('span').textContent='Play';
+    play.onclick=()=>{
+      if(screen.hidden||play.disabled)return;
+      const mode=screen.querySelector('input:checked').value;
+      const requested=seed.value.trim();
+      if(requested!==W.requestedSeed&&requested!==W.seed){
+        // Terrain loads before rendering. Carry this one Play gesture across
+        // the rebuild. A normal reload or shared link still opens the menu.
+        const url=new URL(location.href);
+        if(requested)url.searchParams.set('seed',requested);else url.searchParams.delete('seed');
+        try{sessionStorage.setItem(launchKey,JSON.stringify({mode,seed:requested}))}catch{}
+        play.disabled=true;play.querySelector('span').textContent='Loading…';
+        location.replace(url.href);return;
+      }
+      begin(mode);
+    };
+    if(pending?.seed===W.requestedSeed&&['god','survival'].includes(pending.mode))begin(pending.mode);
+  };
+})(Enoch);
+
+;
+(function(W){
   const T=THREE,canvas=document.querySelector('#world');
   const renderer=new T.WebGLRenderer({canvas,antialias:true});
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(68,1,.04,2200);
@@ -5431,7 +5618,8 @@ Enoch.samples={
   const clamp=T.MathUtils.clamp,defaultArm=3.9,defaultPitch=-.09;
   let yaw=0,pitch=defaultPitch,shoulder=0,vy=0,grounded=true,arm=defaultArm,wanted=defaultArm;
 
-  let last=performance.now(),frameId;
+  const start=document.getElementById('start');
+  let last=performance.now(),frameId,ready=false;
   const settings=W.settings({
     sound,
     pause(){
@@ -5452,6 +5640,10 @@ Enoch.samples={
     renderer.setSize(innerWidth,innerHeight,false);
     camera.aspect=innerWidth/innerHeight;
     camera.updateProjectionMatrix();
+    if(!start.hidden){
+      if(ready)preview();
+      return;
+    }
     if(settings.paused){
       // Only repaint the frozen scene. Never step simulation from the menu.
       grass(camera.position,settings.profile.grass);
@@ -5857,5 +6049,32 @@ Enoch.samples={
     frameId=requestAnimationFrame(frame);
   }
   Object.assign(W,{camera,player:p,hikerRoot:hiker.root,scene});
-  frame(last);
+  const portraitLight=new T.PointLight(0xfff1da,7.5,4);
+  portraitLight.position.copy(p).add(new T.Vector3(.7,2.24,1.86));
+  scene.add(portraitLight);
+  // Show a single view of the clearing until Play starts the simulation.
+  function preview(){
+    const portrait=innerWidth<660&&innerHeight>innerWidth;
+    const dressing=start.classList.contains('dressing');
+    // Fit the entire outfit in the free space above the mobile picker.
+    const top=document.getElementById('wardrobe').getBoundingClientRect().top;
+    let offset=portrait?.20*innerHeight:0;
+    camera.zoom=portrait?.89:1;
+    if(dressing){
+      camera.zoom=portrait?clamp((top-35)/(.39*innerHeight),.36,1.25):1.56;
+      offset=portrait?(.5+.045*camera.zoom)*innerHeight-top/2:.06*innerHeight;
+    }
+    camera.setViewOffset(innerWidth,innerHeight,portrait?0:-.215*innerWidth,offset,innerWidth,innerHeight);
+    draw();
+  }
+  update(0);ready=true;
+  W.startScreen(hiker,preview,mode=>{
+    W.mode=mode;
+    const god=W.mode==='god';
+    vitals.setGod(god);
+    document.getElementById('modeBadge').hidden=!god;
+    play.blur();start.hidden=true;document.body.classList.remove('starting');
+    scene.remove(portraitLight);hiker.reset();camera.zoom=1;camera.clearViewOffset();
+    stop();last=performance.now();frame(last);
+  });
 })(Enoch);
