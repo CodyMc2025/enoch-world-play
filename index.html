@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Enoch World</title>
-<link rel="stylesheet" href="src/game.css?v=110da9a">
+<link rel="stylesheet" href="src/game.css?v=7ef275d">
 </head>
 <body class="starting">
 <canvas id="world" aria-label="Open grassland surrounded by climbable mountains"></canvas>
@@ -32,7 +32,7 @@
       <label>
         <input type="radio" name="mode" value="god">
         <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#ffdc85" d="M4 11l8 6 6-12 6 12 8-6-4 14H8ZM8 27h20v3H8Z"/><circle cx="4" cy="10" r="2" fill="#fff2c2"/><circle cx="18" cy="5" r="2" fill="#fff2c2"/><circle cx="32" cy="10" r="2" fill="#fff2c2"/></svg>
-        <span><b>God</b><small>Full health, hunger and stamina.</small></span>
+        <span><b>God</b><small>Build freely, fly and set your stats.</small></span>
         <i aria-hidden="true"></i>
       </label>
     </fieldset>
@@ -93,11 +93,15 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
   <button disabled></button><button disabled></button>
 </div>
 <button id="pick" hidden><kbd>E</kbd><span>to interact</span></button>
+<button id="fly" hidden aria-label="Toggle flight" aria-pressed="false"><kbd>N</kbd><span>Fly</span></button>
 <button id="block" aria-label="Block" aria-pressed="false"><svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 21 6V11Q21 18 12 22 3 18 3 11V6Z"/><path d="M12 6V18"/></svg></button>
 <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="m5 11 7-7 7 7M12 4v13M6 21h12"/></svg></button>
 <output id="watch" hidden></output>
 <output id="loot" hidden></output>
 <div id="boss" hidden><b>The Broodmother</b><progress max="240" value="240" aria-label="Spider health"></progress></div>
+<div id="buildBar" hidden role="group" aria-label="Build structures">
+  <span id="buildInfo"></span><button id="endBuild">Done</button>
+</div>
 <dialog id="inventory" aria-labelledby="inventoryTitle">
   <div class="panel-head">
     <h1 id="inventoryTitle">Backpack</h1>
@@ -130,6 +134,7 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
   <div class="tabs" role="tablist" aria-label="Settings">
     <button id="generalTab" role="tab" aria-selected="true" aria-controls="general">General</button>
     <button id="controlsTab" role="tab" aria-selected="false" aria-controls="controls" tabindex="-1">Controls</button>
+    <button id="godTab" hidden role="tab" aria-selected="false" aria-controls="godPanel" tabindex="-1">God</button>
     <button id="guideTab" role="tab" aria-selected="false" aria-controls="guide" tabindex="-1">Guide</button>
   </div>
   <div id="general" role="tabpanel" aria-labelledby="generalTab">
@@ -152,6 +157,13 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
     <output for="volume" id="volumeValue">60%</output>
     <input type="range" id="volume" min="0" max="100" value="60" step="1">
   </div>
+  </div>
+  <div id="godPanel" role="tabpanel" aria-labelledby="godTab" hidden>
+    <p>Press <b>N</b> or tap <b>Fly</b> to take off. Look up or down and move forward to climb or dive. Press N again to land.</p>
+    <p>Press <b>B</b> or choose <b>Build structures</b> in Craft. Build and craft for free. Your stats stay at the levels you choose.</p>
+    <div class="speed"><label for="godHealth">Health</label><output for="godHealth">100</output><input id="godHealth" type="range" min="1" max="100" value="100"></div>
+    <div class="speed"><label for="godStamina">Stamina</label><output for="godStamina">100</output><input id="godStamina" type="range" min="0" max="100" value="100"></div>
+    <div class="speed"><label for="godHunger">Hunger</label><output for="godHunger">100</output><input id="godHunger" type="range" min="0" max="100" value="100"></div>
   </div>
   <div id="controls" role="tabpanel" aria-labelledby="controlsTab" hidden tabindex="0">
     <h2>Camera</h2>
@@ -177,6 +189,7 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
     <h2>Chop a tree</h2>
     <p>Look in the grass near your starting spot for a stone. Stand close and face the trunk. Swing the stone 10 times to collect 6 wood. Wait for the gold bar on your slot to refill between swings. The elves’ home stays standing.</p>
     <h2>Build and craft</h2>
+    <p>Press <b>B</b> or open <b>Backpack → Craft → Build structures</b>. Choose a piece and turn to aim on flat grass. Click or tap the world to build when the outline turns green. Choose Remove and click a piece to get its wood back. Press B or tap Done to finish.</p>
     <p>Open <b>Backpack → Craft</b> on flat land. Build a workbench for 4 wood. Interact with it to make an axe for chopping, a pickaxe for mining or a sword for fighting. You can move the bench from Craft. Upgrades keep your tools in the same slots. Craft a pocket watch at any bench for 1 wood. Equip it to see the day and time. A full day lasts 20 minutes.</p>
     <p>Select the watch and tap an accessory slot to wear it hands-free. Craft a helmet, chestplate, leggings and boots for protection from spider attacks. Select a piece and press Wear. Tap worn gear to return it to your bag.</p>
     <h2>Animals, sleeping and cooking</h2>
@@ -245,5 +258,6 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
 
 
 
-<script src="src/game.js?v=110da9a"></script>
+
+<script src="src/game.js?v=7ef275d"></script>
 </body></html>

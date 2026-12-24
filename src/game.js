@@ -1862,7 +1862,7 @@
     let dragging=false,clickDistance=Infinity;
     const mask=button=>[1,4,2][button];
     const arrow=document.getElementById('cursor');
-    const menus=document.querySelectorAll('button[aria-haspopup=dialog],#hotbar button');
+    const menus=document.querySelectorAll('button[aria-haspopup=dialog],#hotbar button,#buildBar button,#fly');
     const locked=()=>document.pointerLockElement===canvas;
     let mode='free',pointing=false,buttons=0,buttonChanged=false;
     let x=0,y=0,captured=null;
@@ -1876,7 +1876,7 @@
       const px=innerWidth/2+x,py=innerHeight/2+y;
       for(const button of menus){
         const rect=button.getBoundingClientRect();
-        button.classList.toggle('hovered',pointing&&px>=rect.left&&px<rect.right&&py>=rect.top&&py<rect.bottom);
+        button.classList.toggle('hovered',pointing&&rect.width>0&&px>=rect.left&&px<rect.right&&py>=rect.top&&py<rect.bottom);
       }
     }
     function free(){
@@ -1899,7 +1899,7 @@
     canvas.addEventListener('pointerdown',e=>{
       if(settings.paused||e.pointerType!=='mouse')return;
       if(e.button===0&&pointing){
-        for(const button of menus)if(button.classList.contains('hovered')){
+        for(const button of menus)if(button.classList.contains('hovered')&&button.offsetWidth){
           button.click();
           return;
         }
@@ -1999,7 +1999,7 @@
       ['forward','Forward','KeyW'],['back','Backward','KeyS'],
       ['left','Move left','KeyA'],['right','Move right','KeyD'],
       ['sprint','Sprint','Shift'],['block','Block','KeyF'],['jump','Jump','Space'],
-      ['throw','Throw apple','KeyT'],['drop','Drop item','Backspace'],
+      ['build','Build structures','KeyB'],['throw','Throw apple','KeyT'],['drop','Drop item','Backspace'],
       ['pick','Interact','KeyE'],['inventory','Inventory','Backquote'],['settings','Settings','KeyP'],
       ['closer','Zoom in','KeyI'],['farther','Zoom out','KeyO'],['reset','Reset camera distance','Digit0'],
       ['turnLeft','Turn left','ArrowLeft'],['turnRight','Turn right','ArrowRight'],
@@ -2021,7 +2021,7 @@
     try{saved=JSON.parse(localStorage.getItem(storage))}catch{}
     function load(data){
       keys={...defaults};
-      const used=new Set(['Equal']);
+      const used=new Set(['Equal','KeyN']);
       // Preserve custom controls from older saves, excluding the reserved key.
       for(const [id] of fields){
         const code=data?.keys?.[id];
@@ -2102,7 +2102,7 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       const code=normalize(e.code);
-      if(code==='Escape'||code==='Tab'||code==='Equal'){cancel();return}
+      if(code==='Escape'||code==='Tab'||code==='Equal'||code==='KeyN'){cancel();return}
       if(!code||e.repeat||e.ctrlKey||e.altKey||e.metaKey||code==='Unidentified')return;
       const other=mapping.get(code);
       if(other)keys[other]=keys[pending];
@@ -2112,7 +2112,7 @@
     },true);
     display();
     return {
-      action:code=>code==='Equal'?'fly':mapping.get(normalize(code)),cancel,
+      action:code=>code==='KeyN'&&W.mode==='god'?'fly':mapping.get(normalize(code)),cancel,
       reset(){cancel();load();previous=[drag.value,lock.value];save()},
       get drag(){return Number(drag.value)},get lock(){return Number(lock.value)},
       get wheel(){return Number(wheel.value)},get walkLeft(){return touch.value==='left'}
@@ -2128,7 +2128,7 @@
     medium: {scale:.85, grass:.64},
     high:   {scale:1,   grass:1}
   };
-  W.settings=function({pause,resume,redraw,release,sound}){
+  W.settings=function({pause,resume,redraw,release,sound,vitals}){
     const panel=document.getElementById('settings'),start=document.getElementById('start');
     const controls=W.controls();
     const speed=panel.querySelector('#mouseSpeed');
@@ -2159,7 +2159,20 @@
       quality=radio.value;
       save();redraw();
     };
+    const godPanel=document.getElementById('godPanel'),stats=[...godPanel.querySelectorAll('input')];
+    for(const slider of stats){
+      slider.oninput=()=>{
+        slider.parentElement.querySelector('output').textContent=slider.value;
+        slider.style.setProperty('--fill',slider.value+'%');
+        vitals.setStat(slider.id.slice(3).toLowerCase(),slider.valueAsNumber);
+      };
+      slider.style.setProperty('--fill','100%');
+    }
     panel.querySelector('#defaults').onclick=()=>{
+      if(!godPanel.hidden){
+        for(const slider of stats){slider.value=100;slider.oninput()}
+        return;
+      }
       if(!document.getElementById('controls').hidden){controls.reset();return}
       quality='high';speed.value=100;volume.value=60;
       sync();save();redraw();
@@ -2174,7 +2187,7 @@
       }
       controls.cancel();
       panel.querySelector('#defaults').hidden=tab.id==='guideTab';
-      panel.querySelector('#defaults').textContent=tab===tabs[0]?'Reset defaults':'Reset controls';
+      panel.querySelector('#defaults').textContent=tab.id==='godTab'?'Reset stats':tab===tabs[0]?'Reset defaults':'Reset controls';
     }
     tabs.forEach((tab,i)=>{
       tab.onclick=()=>select(tab);
@@ -2182,7 +2195,8 @@
         if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
         e.preventDefault();
         const delta=e.key==='ArrowRight'?1:-1;
-        const next=tabs[e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+delta+tabs.length)%tabs.length];
+        const shown=tabs.filter(button=>!button.hidden);
+        const next=shown[e.key==='Home'?0:e.key==='End'?shown.length-1:(shown.indexOf(tab)+delta+shown.length)%shown.length];
         select(next);
         next.focus();
       };
@@ -2240,6 +2254,7 @@
 (function(W){
   W.vitals=function(woods,random=()=>Math.random()){
     const levels={health:100,stamina:100,hunger:100};
+    const targets={...levels};
     const meters=Object.keys(levels).map(name=>{
       const el=document.getElementById(name);
       return {name,el,number:el.querySelector('b'),last:100};
@@ -2272,6 +2287,7 @@
     }
     const staminaPerSecond={rest:2,walk:-.5,sprint:-7,tread:-2.5,swim:-5};
     function display(){
+      if(god)Object.assign(levels,targets);
       for(const meter of meters){
         const n=Math.ceil(Math.max(0,levels[meter.name]-1e-8));
         if(meter.last===n)continue;
@@ -2346,6 +2362,13 @@
     }
     function update(dt,activity='rest'){
       if(!levels.health)return;
+      if(god){
+        wander(dt);
+        if(activity==='swim'||activity==='tread'){rotSeconds=null;winged=feathered=false}
+        if(rotSeconds!==null)rotSeconds+=dt;
+        visionSeconds=Math.max(0,visionSeconds-dt);
+        return;
+      }
       wander(dt);
       const water=activity==='swim'||activity==='tread';
       const rate=water&&(chicken||fungus)?0:staminaPerSecond[activity],before=levels.stamina;
@@ -2384,11 +2407,6 @@
       if(visionSeconds>0){
         visionSeconds-=dt;
         if(visionSeconds<1e-7)levels.health=0;
-      }
-      if(god){
-        levels.health=levels.hunger=levels.stamina=100;
-        winded=drowning=false;cooldown=0;
-        if(visionSeconds<1e-7)visionSeconds=0;
       }
       if(levels.health<1e-7)levels.health=visionSeconds=0;
       display();
@@ -2431,7 +2449,13 @@
     function dine(amount){
       levels.hunger=Math.min(100,levels.hunger+amount);display();
     }
-    return {rest,dine,setGod(enabled){god=enabled},armour:[],get protection(){return this.armour.reduce((sum,item)=>sum+(item?4*(1+item.tier):0),0)},
+    return {rest,dine,setGod(enabled){god=enabled;display()},
+      setStat(name,value){
+        if(!god||!Object.hasOwn(targets,name)||!Number.isFinite(value))return;
+        targets[name]=Math.min(100,Math.max(name==='health'?1:0,Math.round(value)));
+        display();
+      },
+      armour:[],get protection(){return this.armour.reduce((sum,item)=>sum+(item?4*(1+item.tier):0),0)},
       hit(damage){
         if(god)return 0;
         const loss=Math.max(1,Math.round(damage*(1-this.protection/100)));
@@ -4564,7 +4588,7 @@ Enoch.samples={
     return root;
   }
 
-  W.workshop=function(scene,sound,site,vitals){
+  W.workshop=function(scene,sound,site,vitals,beginBuild){
     const stock=materials.map(()=>0),panel=document.getElementById('craft'),loot=document.getElementById('loot');
     let tier=-1,bench=null,until=0,bag=null,reach=false;
     const camp={};
@@ -4595,9 +4619,11 @@ Enoch.samples={
     }
     function canPay(cost){return cost.every((n,i)=>amount(i)>=n)}
     function action(id,type,level,title,detail,cost,enabled,run){
+      const free=W.mode==='god'&&!id.startsWith('cook-')&&cost.some(Boolean);
+      if(free)cost=[];
       const btn=document.createElement('button');
       btn.id=id;btn.disabled=!enabled||!canPay(cost);
-      const label=cost.map((n,i)=>n?n+' '+materials[i].toLowerCase():'').filter(Boolean).join(' + ');
+      const label=free?'Free':cost.map((n,i)=>n?n+' '+materials[i].toLowerCase():'').filter(Boolean).join(' + ');
       btn.innerHTML=icon(type,level)+'<div><b>'+title+'</b><small>'+detail+'</small></div><strong>'+label+'</strong>';
       btn.onclick=()=>{
         if(!btn.isConnected||!canPay(cost)||!run())return;
@@ -4626,6 +4652,9 @@ Enoch.samples={
     }
     function campRecipes(){
       const heading=document.createElement('h2');heading.textContent='Camp';panel.append(heading);
+      action('openBuild','wood',0,'Build structures','Walls, doorways, fences and roofs',[],!document.body.classList.contains('underground'),()=>{
+        beginBuild();return false;
+      });
       furnish('bed','Bed',[3,0,0,0,0,2],'Sleep until morning');
       furnish('stove','Stone stove',[1,8],'Wood-fired cooking');
       const pack=bag.tool('backpack'),cost=materials.map(name=>name==='Leather'?2:0);
@@ -4725,7 +4754,7 @@ Enoch.samples={
       }
       if(near)return {...bench.position,y:1.48,label:'Workbench'};
     }
-    function blocked(x,y,z,r){
+    function furniture(x,y,z,r){
       function overlaps(obj,w,d,h){
         if(!obj||y>obj.position.y+h||y<obj.position.y-.25)return false;
         const dx=x-obj.position.x,dz=z-obj.position.z,c=Math.cos(obj.rotation.y),s=Math.sin(obj.rotation.y);
@@ -4733,7 +4762,11 @@ Enoch.samples={
       }
       return overlaps(bench,.98,.49,1.45)||overlaps(camp.bed,1.13,.61,.74)||overlaps(camp.stove,.67,.59,1.45);
     }
-    return {collect,harvest,message,update,blocked,render,spendCore(){if(!stock[4])return false;stock[4]--;return true},connect(api){bag=api}};
+    return {collect,harvest,message,update,furniture,render,
+      blocked(x,y,z,r){return furniture(x,y,z,r)||!!this.structures?.blocked(x,y,z,r)},
+      get wood(){return stock[0]},
+      payWood(n){if(n>stock[0])return false;stock[0]-=n;return true},
+      spendCore(){if(!stock[4])return false;stock[4]--;return true},connect(api){bag=api}};
   };
 })(Enoch);
 
@@ -5555,6 +5588,127 @@ Enoch.samples={
 
 ;
 (function(W){
+  const T=THREE,span=3,half=span/2;
+  const costs={Wall:2,Doorway:2,Fence:1,Roof:3,Remove:0};
+  // Walls share cell edges. Roof panels cover a single cell.
+  function panel(type){
+    const b=W.sceneryBatch(),wood=0x91522d;
+    if(type==='Roof'){
+      for(let i=0;i<10;i++)b.box(i%2?0x633e2e:0x754833,0,2.92,i*.3-1.35,3,.16,.299);
+      for(const s of [-1,1])b.box(wood,s*1.14,2.78,0,.12,.14,3);
+    }else{
+      const fence=type==='Fence',door=type==='Doorway',h=fence?1.29:2.86;
+      for(const s of [-1,1]){
+        b.box(wood,s*1.433,h/2,0,.143,h,.205);
+        if(door)b.box(0x744329,s*.764,1.13,0,.135,2.26,.23);
+        if(fence)b.box(0xc29758,s*1.433,h,0,.17,.071,.23);
+      }
+      const rows=fence?2:10;
+      for(let i=0;i<rows;i++){
+        const y=fence?.49+i*.5:.142+.284*i,color=i%2?0xc58a50:0xd09960;
+        if(door&&y<2.26){
+          for(const s of [-1,1])b.box(color,s*1.082,y,0,.58,.276,.133);
+        }else b.box(color,0,y,0,2.85,fence?.17:.276,.133);
+      }
+      if(!fence)b.box(0x78432b,0,2.78,0,3,.16,.2);
+      if(door)b.box(wood,0,2.25,0,1.62,.15,.23);
+    }
+    return b.build(new T.Group(),'Built '+type.toLowerCase());
+  }
+  W.building=function(scene,forest,delve,garden,work,sound){
+    const bar=document.getElementById('buildBar'),readout=document.getElementById('buildInfo');
+    const parts=new Map(),models={},buttons=[];
+    let type='Wall',active=false,plan=null;
+    const tint=new T.MeshBasicMaterial({color:0x42ffbc,transparent:true,opacity:.55,depthWrite:false});
+    const preview=new T.Mesh(new T.BufferGeometry(),tint);
+    preview.name='Build preview';preview.visible=false;scene.add(preview);
+    for(const key of Object.keys(costs)){
+      if(key!=='Remove')models[key]=panel(key);
+      const btn=document.createElement('button');
+      btn.textContent=key;btn.dataset.part=key;
+      btn.onclick=()=>{type=key;btn.blur();select()};
+      buttons.push(btn);bar.insertBefore(btn,bar.lastElementChild);
+    }
+    function select(){
+      for(const btn of buttons)btn.setAttribute('aria-pressed',String(btn.dataset.part===type));
+    }
+    function toggle(on=!active){
+      if(on&&delve.inside)return;
+      active=on;bar.hidden=!on;preview.visible=false;plan=null;select();
+      document.body.classList.toggle('building',on);
+    }
+    document.getElementById('endBuild').onclick=e=>{toggle(false);e.currentTarget.blur()};
+    const snap=(value,origin,edge)=>origin+span*(Math.round((value-origin)/span-edge)+edge);
+    function update(p,yaw){
+      if(!active)return;
+      if(delve.inside){toggle(false);return}
+      const s=Math.sin(yaw),c=Math.cos(yaw),side=Math.abs(s)>Math.abs(c);
+      const x=p.x-s*2.64,z=p.z-c*2.64;
+      const edgeX=snap(x,W.spawn.x,side?.5:0),edgeZ=snap(z,W.spawn.z,side?0:.5);
+      const tileX=snap(x,W.spawn.x,0),tileZ=snap(z,W.spawn.z,0);
+      const edgeKey=edgeX+','+edgeZ,tileKey=tileX+','+tileZ;
+      const removing=type==='Remove',roof=type==='Roof'||(removing&&!parts.has(edgeKey));
+      const key=roof?tileKey:edgeKey,old=parts.get(key);
+      const px=roof?tileX:edgeX,pz=roof?tileZ:edgeZ;
+      const bill=W.mode==='god'?0:costs[type];
+      const nearPlayer=Math.abs((side?p.x-px:p.z-pz))<.47&&Math.abs(side?p.z-pz:p.x-px)<1.85;
+      let valid=removing?!!old:!old&&parts.size<300&&(roof||!nearPlayer);
+      if(!removing&&valid){
+        for(const u of [-1.42,0,1.42])for(const v of roof?[-1.42,0,1.42]:[0]){
+          const a=px+(side?v:u),b=pz+(side?u:v);
+          if(W.ground(a,b)!==0||forest.blocked(a,0,b,.83)||delve.blocked(a,.4,b,.84,false)||
+             (!roof&&(work.furniture(a,.43,b,.72)||garden.near({x:a,y:0,z:b}))))valid=false;
+        }
+        if(roof&&p.y>1&&p.y<3&&Math.abs(p.x-px)<1.78&&Math.abs(p.z-pz)<1.78)valid=false;
+      }
+      plan={key,px,pz,side,old,bill,valid};
+      const text=!valid?(removing?'Aim at a piece':old?'Already built':parts.size>=300?'Build limit reached':'Choose a clear spot'):removing?'Remove piece':
+        (bill?bill+' wood  ·  '+work.wood+' held':'Free build');
+      if(readout.textContent!==text)readout.textContent=text;
+      preview.visible=!old&&!removing||!!old&&removing;
+      preview.geometry=old?old.mesh.geometry:models[removing?'Wall':type].geometry;
+      preview.rotation.y=side?Math.PI/2:0;
+      preview.position.set(px,.012,pz);
+      tint.color.setHex(removing||!valid||work.wood<bill?0xff5950:0x60ffcb);
+    }
+    function place(p,yaw){
+      update(p,yaw);
+      if(!plan?.valid)return;
+      const {key,old,bill,px,pz,side}=plan;
+      if(old){
+        old.mesh.removeFromParent();parts.delete(key);
+        if(old.bill)work.collect(0,old.bill);
+      }else{
+        if(!work.payWood(bill)){work.message('Needs wood');return}
+        const mesh=models[type].clone();
+        mesh.position.set(px,0,pz);
+        mesh.rotation.y=side?Math.PI/2:0;
+        scene.add(mesh);parts.set(key,{mesh,type,bill,x:px,z:pz,side});
+      }
+      sound.craft();update(p,yaw);
+    }
+    function blocked(x,y,z,r){
+      if(y>3+r||y<-.3)return false;
+      for(const part of parts.values()){
+        const dx=Math.abs(x-part.x),dz=Math.abs(z-part.z);
+        if(dx>half+r||dz>half+r)continue;
+        if(part.type==='Roof'){if(y>2.72-r)return true;continue}
+        if((part.side?dx:dz)>.109+r)continue;
+        if(part.type==='Doorway'&&(part.side?dz:dx)<.69-r&&y<2.14-r)continue;
+        if(y<(part.type==='Fence'?1.34:2.87)+r)return true;
+      }
+      return false;
+    }
+    function roof(x,z){
+      if(!parts.size)return false;
+      return parts.has(snap(x,W.spawn.x,0)+','+snap(z,W.spawn.z,0));
+    }
+    return {toggle,update,place,blocked,roof,get active(){return active}};
+  };
+})(Enoch);
+
+;
+(function(W){
   const T=THREE,canvas=document.querySelector('#world');
   const renderer=new T.WebGLRenderer({canvas,antialias:true});
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(68,1,.04,2200);
@@ -5578,14 +5732,20 @@ Enoch.samples={
     const feet=y-(cameraRay?r:.44);
     return forest.blocked(x,feet,z,r,cameraRay?null:p);
   }
-  const work=W.workshop(scene,sound,buildSite,vitals);
+  const work=W.workshop(scene,sound,buildSite,vitals,beginBuild);
   const delve=W.caves(scene,forest,sound,vitals,work,changeRoom);
   const farm=W.farm(scene,forest,work,delve,sound);
   const garden=W.garden(scene,forest,orchard,work);
+  const builder=W.building(scene,forest,delve,garden,work,sound);
+  work.structures=builder;
   const drops=W.drops(scene,orchard,woods,delve,work,garden,solid);
   eating.onCore=()=>work.collect(4,1);
+  function beginBuild(){
+    if(settings.paused||fallen||delve.inside)return;
+    inventory.close();mouse.free();builder.toggle(true);builder.update(p,yaw);
+  }
   function buildSite(){
-    if(delve.inside||!grounded||swimming||flying||p.y!==0)return null;
+    if(delve.inside||swimming||(!grounded&&!flying)||(p.y!==0&&!flying))return null;
     for(const turn of [0,1,-1,2,-2,Math.PI]){
       const angle=yaw+turn,x=p.x-2.1*Math.sin(angle),z=p.z-2.1*Math.cos(angle);
       if(forest.blocked(x,0,z,1.3)||delve.blocked(x,.5,z,1.5,false)||garden.near({x,y:0,z})||work.blocked(x,.4,z,1.3))continue;
@@ -5594,6 +5754,7 @@ Enoch.samples={
     return null;
   }
   function changeRoom(destination,x,z,angle){
+    builder.toggle(false);
     destination.add(hiker.root,camera,scene.getObjectByName('Mushroom visions')||delve.room.getObjectByName('Mushroom visions'));
     stop();mouse.free();inventory.close();swim(false);
     p.set(x,delve.inside?0:W.ground(x,z),z);
@@ -5621,7 +5782,7 @@ Enoch.samples={
   const start=document.getElementById('start');
   let last=performance.now(),frameId,ready=false;
   const settings=W.settings({
-    sound,
+    sound,vitals,
     pause(){
       delve.directions(p,yaw);sound.pause(true);
       cancelAnimationFrame(frameId);
@@ -5660,7 +5821,10 @@ Enoch.samples={
     vy=0;
     document.body.classList.toggle('swimming',active);
   }
+  const flightButton=document.getElementById('fly');
+  flightButton.onclick=()=>{toggleFlight();flightButton.blur()};
   function toggleFlight(){
+    if(W.mode!=='god'||settings.paused||settings.browsing||fallen)return;
     if(delve.inside||vitals.wandering||eating.meal?.forced||(!flying&&(W.pass.inside||elves.inside||falls.underRock(p))))return;
     swim(false);
     flying=!flying;
@@ -5669,6 +5833,8 @@ Enoch.samples={
     vy=0;
     liftTo=flying?Math.max(p.y,Math.max(falls.floor(p.x,p.y,p.z),W.waterLevel)+3):0;
     document.body.classList.toggle('flying',flying);
+    flightButton.setAttribute('aria-pressed',String(flying));
+    flightButton.querySelector('span').textContent=flying?'Land':'Fly';
   }
   function jump(){if(!elves.inside&&grounded&&!vitals.wandering&&!eating.meal?.forced){grounded=false;vy=4.2;sound.jump()}}
   const hotbar=document.getElementById('hotbar'),jumpButton=document.querySelector('#jump');
@@ -5684,7 +5850,7 @@ Enoch.samples={
     (item,thrown)=>!fallen&&drops.release(item,thrown,p,yaw,pitch,W.uniforms.seconds.value));
   // A swipe on the canvas can suppress the next synthetic click on mobile.
   // Handle releases inside the button once, even with the stick still held.
-  for(const button of [document.getElementById('pick'),
+  for(const button of [flightButton,...document.querySelectorAll('#buildBar button'),document.getElementById('pick'),
     document.getElementById('settingsButton'),document.getElementById('inventoryButton'),...hotbar.children]){
     button.addEventListener('touchend',e=>{
       e.preventDefault();
@@ -5699,6 +5865,11 @@ Enoch.samples={
     const action=controls.action(e.code);
     if(!action||action==='inventory'||action==='settings')return;
     e.preventDefault();
+    if(action==='build'){
+      if(!e.repeat){if(builder.active)builder.toggle(false);else beginBuild()}
+      return;
+    }
+    if(builder.active&&!settings.browsing&&(action==='pick'||action==='throw'||action==='drop'||action.startsWith('slot')))return;
     if(action==='throw'||action==='drop'){
       if(!e.repeat)inventory.drop(action==='throw');
       return;
@@ -5723,6 +5894,10 @@ Enoch.samples={
   }
   let swingAt=-Infinity,cooldown=.55;
   function useItem(){
+    if(builder.active){
+      if(!fallen&&!settings.paused&&!settings.browsing)builder.place(p,yaw);
+      return;
+    }
     const now=W.uniforms.seconds.value;
     if(fallen||keys.has('block')||inventory.equipped?.type==='watch'||now-swingAt<cooldown-1e-7)return;
     inventory.useHeld(item=>{
@@ -5828,6 +6003,7 @@ Enoch.samples={
     e.stopImmediatePropagation();
   },true);
   function die(velocity){
+    builder.toggle(false);
     inventory.close();stop();mouse.free();eating.cancel();
     document.body.classList.remove('drowning');
     W.uniforms.wake.value.set(0,0,0);
@@ -5882,6 +6058,7 @@ Enoch.samples={
     pitch=defaultPitch;arm=wanted=defaultArm;
   }
   function crash(speed){
+    builder.toggle(false);
     sound.crash();
     stop();inventory.close();mouse.free();
     W.uniforms.wake.value.set(0,0,0);
@@ -5956,7 +6133,9 @@ Enoch.samples={
       if(!solid(p.x,p.y+.44,z,.24))p.z=z;
       const surface=indoor?0:falls.floor(p.x,p.y,p.z);
       const crown=p.y>=W.treeHeight&&forest.blocked(p.x,W.treeHeight-.01,p.z,.24)?W.treeHeight:-Infinity;
-      const floor=Math.max(surface,crown),ceiling=indoor?7-1.82:Infinity;
+      const roof=!indoor&&builder.roof(p.x,p.z);
+      const floor=Math.max(surface,crown,roof&&p.y>=3?3:-Infinity);
+      const ceiling=(indoor?7:roof&&p.y<3?2.71:Infinity)-(vitals.small?1.24:1.82);
       if(grounded&&p.y>terrain+.1&&floor<p.y-.1&&surface>=W.waterLevel)grounded=false;
       if(flying){
         if(liftTo>p.y){
@@ -6022,6 +6201,7 @@ Enoch.samples={
     const livestock=!indoor&&farm.update(p,now,dt);
     const dropped=drops.update(p,dt,now);
     inventory.update(p,now,camera,flying||swimming||!grounded,livestock,dropped);
+    builder.update(p,yaw);
     const cooling=now-swingAt<cooldown;
     if(cooling||hotbar.classList.contains('cooling')){
       hotbar.classList.toggle('cooling',cooling);
@@ -6073,6 +6253,8 @@ Enoch.samples={
     const god=W.mode==='god';
     vitals.setGod(god);
     document.getElementById('modeBadge').hidden=!god;
+    flightButton.hidden=!god;
+    document.getElementById('godTab').hidden=!god;
     play.blur();start.hidden=true;document.body.classList.remove('starting');
     scene.remove(portraitLight);hiker.reset();camera.zoom=1;camera.clearViewOffset();
     stop();last=performance.now();frame(last);
