@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Enoch World</title>
-<link rel="stylesheet" href="src/game.css">
+<link rel="stylesheet" href="src/game.css?v=f38e9df">
 </head>
 <body>
 <canvas id="world" aria-label="Open grassland surrounded by climbable mountains"></canvas>
@@ -57,23 +57,25 @@ Enoch World</header>
   <button disabled></button><button disabled></button>
 </div>
 <button id="pick" hidden><kbd>E</kbd><span>to interact</span></button>
-<aside id="gauges" aria-label="Flight instruments" hidden>
-  <div><b id="airspeed">0</b> km/h</div>
-  <div><b id="altitude">0</b> m AGL</div>
-  <div>Power <b id="throttle">0</b>%</div>
-</aside>
-<button id="aircraft" hidden><kbd>E</kbd> Exit plane</button>
-<button id="deploy" hidden><kbd>Space</kbd> Deploy parachute</button>
+<button id="block" aria-label="Block" aria-pressed="false"><svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 21 6V11Q21 18 12 22 3 18 3 11V6Z"/><path d="M12 6V18"/></svg></button>
 <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="m5 11 7-7 7 7M12 4v13M6 21h12"/></svg></button>
+<output id="watch" hidden></output>
+<output id="loot" hidden></output>
+<div id="boss" hidden><b>The Broodmother</b><progress max="240" value="240" aria-label="Spider health"></progress></div>
 <dialog id="inventory" aria-labelledby="inventoryTitle">
   <div class="panel-head">
     <h1 id="inventoryTitle">Backpack</h1>
-    <div class="bag-actions"><span id="capacity"></span>
+    <div class="bag-actions"><button id="craftToggle">Craft</button><span id="capacity"></span>
       <button id="closeInventory" aria-label="Close inventory" autofocus title="Close inventory (Esc)">
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
   </div>
+  <section id="craft" hidden aria-label="Crafting"></section>
+  <section id="equipment" aria-label="Equipment">
+    <h2>Accessories</h2><div id="accessories" role="group" aria-label="Accessories"></div>
+    <h2>Armour <span id="defence"></span></h2><div id="armour" role="group" aria-label="Armour"></div>
+  </section>
   <div id="slots" role="group" aria-label="Backpack items"></div>
   <div class="bar-heading">Hotbar <span id="barCount"></span></div>
   <div id="quickSlots" role="group" aria-label="Hotbar items"></div>
@@ -136,16 +138,26 @@ Enoch World</header>
     <p>Stand close and press <b>E</b> or tap Interact. Your five hotbar slots fill first. Press <b>1–5</b> or tap a slot to hold an item. Left-click or tap the world to eat. Select the same slot to put it away.</p>
     <p>Open the backpack with <b>&#96;</b>. Select an item, then an empty slot to move it. Press a hotbar key to swap. The game keeps going while you pack.</p>
     <h2>Chop a tree</h2>
-    <p>Look in the grass near your starting spot for a stone. Hold it, face a trunk up close and click three times. The elves’ home stays standing.</p>
+    <p>Look in the grass near your starting spot for a stone. Stand close and face the trunk. Swing the stone 10 times to collect 6 wood. Wait for the gold bar on your slot to refill between swings. The elves’ home stays standing.</p>
+    <h2>Build and craft</h2>
+    <p>Open <b>Backpack → Craft</b> on flat land. Build a workbench for 4 wood. Interact with it to make an axe for chopping, a pickaxe for mining or a sword for fighting. You can move the bench from Craft. Upgrades keep your tools in the same slots. Craft a pocket watch at any bench for 1 wood. Equip it to see the day and time. A full day lasts 20 minutes.</p>
+    <p>Select the watch and tap an accessory slot to wear it hands-free. Craft a helmet, chestplate, leggings and boots for protection from spider attacks. Select a piece and press Wear. Tap worn gear to return it to your bag.</p>
+    <h2>Animals, sleeping and cooking</h2>
+    <p>Interact with a sheep for wool, a cow for milk or a hen for an egg. Each animal gives more after a minute. Go to <b>Backpack → Craft</b> on level grass to build a bed with 3 wood and 2 wool. Sleep at night to wake up at 7 AM with full stamina.</p>
+    <p>Build a stove with <b>8 stone and 1 wood</b>. Loose rocks and mined stone both count. Interact with the stove, choose a recipe, then interact again after 5 seconds to eat. Each meal burns 1 wood.</p>
+    <h2>Plant an apple tree</h2>
+    <p>Finish an apple to keep its core. Craft a shovel at the bench. Swing it on clear grass and interact with the hole to plant. The sprout grows into a fruiting tree in two minutes. Leave a fallen apple on the ground for 20 minutes and it sinks into the soil. When its replacement matures, the old tree turns to dust.</p>
+    <h2>Explore the caves</h2>
+    <p>Enter a timber arch with E or Interact. Face a vein and swing your pickaxe. Mine gray stone with wood, rusty iron with stone and blue diamond with iron. Use the arch to leave. Each new material upgrades the bench and unlocks stronger tools.</p>
+    <p id="caveBearing"></p>
+    <h2>The Broodmother</h2>
+    <p>Find the red banners in the mountains. Bring a sword, move out of the red circle before the spider pounces, then strike while she recovers. Hold <b>F</b> or the shield button while facing her to block. A block costs 10 stamina. Release to attack.</p>
+    <p id="bossBearing"></p>
     <h2>Stay alive</h2>
-    <p>Eat to refill hunger. Look for shaggy white <b>lion’s mane</b> on tree trunks. Each one restores 20 health, 20 hunger and 20 stamina. Rest on dry land to recover stamina. If you run out while swimming, head for shore. Swim to wash off apple mold or moldy wings.</p>
+    <p>Eat to refill hunger. Apples and unpicked lion’s mane turn moldy after 15 minutes. A moldy human who eats lion’s mane has a 10% chance to become a lion until respawn. Look for shaggy white <b>lion’s mane</b> on tree trunks. Each one restores 20 health, 20 hunger and 20 stamina. Rest on dry land to recover stamina. Swimming costs 5 stamina per second. Treading water costs 2.5. Once your stamina runs out, drowning costs 25 HP each second. Swim to wash off apple mold or moldy wings.</p>
     <h2>Chicken of the woods</h2>
-    <p>These orange fans grow on trunks. While moldy from an apple, touch a fresh orange fan to replace both arms with feathered wings. You keep control. Touch a moldy fan to grow green wings. Walk against their pull to stop. Eating a moldy fan yourself or being fed one by the wings turns you into a moldy chicken.</p>
+    <p>These orange fans grow on trunks. While moldy from an apple, touch a fresh orange fan to replace both arms with feathered wings. You keep control. Touch a moldy fan to grow green wings. Walk against their pull to overpower them. The wings take over again when you stop. Eating a moldy fan yourself or being fed one by the wings turns you into a moldy chicken.</p>
     <p>Bring <b>10 golden mushrooms</b> to the elves. Look for a tiny door in a spruce. Trade inside to become a regular chicken. Enter the mountain tunnel, dodge the cars and cross the golden gate to become human.</p>
-    <h2>Fly the airplane</h2>
-    <p>Check behind both waterfalls. One hides a plane. Press <b>E</b> to board. Use <b>W</b> or <b>G</b> for gas, <b>S</b> to slow down, <b>A/D</b> to turn and <b>↑/↓</b> to pitch. Hold <b>N</b> for nitro.</p>
-    <p>Level the wings and ease down onto clear ground. Hitting a tree or cliff at speed or landing too hard can wreck the plane. A replacement appears behind the same waterfall.</p>
-    <p>Press <b>E</b> to get out. If you jump out in the air, press <b>Space</b> to open your parachute.</p>
   </div>
   <div class="panel-actions">
     <button id="defaults">Reset defaults</button>
@@ -187,5 +199,9 @@ Enoch World</header>
 
 
 
-<script src="src/game.js"></script>
+
+
+
+
+<script src="src/game.js?v=f38e9df"></script>
 </body></html>
