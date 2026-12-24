@@ -353,7 +353,7 @@ body.blocking #vitals{border-color:#89faff}
 body:has(dialog[open]) :is(#watch,#block){display:none}
 @media(max-width:510px){#watch{top:154px;left:12px;font-size:12px}}
 @media(max-width:850px){.underground #watch{top:auto;bottom:90px}}
-#equipment{display:grid;grid-template-columns:6fr 4fr;column-gap:12px;margin-top:10px}
+#equipment{display:grid;grid-template-columns:7fr 4fr;column-gap:12px;margin-top:10px}
 #equipment h2{grid-row:1;display:flex;justify-content:space-between;font-size:14px;margin:0 0 6px;color:#b3cfce}
 #equipment h2 span{color:#ffdc85;font-size:13px}
 #equipment div{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px}
@@ -387,3 +387,8 @@ body:has(dialog[open]) :is(#watch,#block){display:none}
 #materials svg{width:23px;height:23px}
 #inventory{scrollbar-color:#537679 transparent;scrollbar-width:thin;overscroll-behavior:contain}
 #inventory.crafting>.panel-head{position:sticky;top:-18px;background:#18343c;z-index:2;padding:8px 0;box-shadow:0 -12px 0 6px #18343c}
+#inventory :is(#throw,#drop){font-size:14px;font-weight:650;color:#bae8da;padding:0 3px}
+#inventory #hold{flex:1;max-width:45%;font-size:16px}
+#inventory .bag-actions:last-child{gap:6px}
+#inventory .bag-actions:last-child #discard{font-size:13px}
+@media(max-width:355px){#inventory .bag-actions:last-child{gap:2px}}

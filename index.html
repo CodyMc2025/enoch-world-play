@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Enoch World</title>
-<link rel="stylesheet" href="src/game.css?v=f38e9df">
+<link rel="stylesheet" href="src/game.css?v=c66f65d">
 </head>
 <body>
 <canvas id="world" aria-label="Open grassland surrounded by climbable mountains"></canvas>
@@ -79,7 +79,7 @@ Enoch World</header>
   <div id="slots" role="group" aria-label="Backpack items"></div>
   <div class="bar-heading">Hotbar <span id="barCount"></span></div>
   <div id="quickSlots" role="group" aria-label="Hotbar items"></div>
-  <div class="bag-actions"><button id="discard">Discard</button><button id="hold">Hold</button></div>
+  <div class="bag-actions"><button id="discard">Discard</button><button id="drop">Drop</button><button id="throw" hidden>Throw</button><button id="hold">Hold</button></div>
 </dialog>
 <dialog id="settings" aria-labelledby="settingsTitle">
   <div class="panel-head">
@@ -145,6 +145,9 @@ Enoch World</header>
     <h2>Animals, sleeping and cooking</h2>
     <p>Interact with a sheep for wool, a cow for milk or a hen for an egg. Each animal gives more after a minute. Go to <b>Backpack → Craft</b> on level grass to build a bed with 3 wood and 2 wool. Sleep at night to wake up at 7 AM with full stamina.</p>
     <p>Build a stove with <b>8 stone and 1 wood</b>. Loose rocks and mined stone both count. Interact with the stove, choose a recipe, then interact again after 5 seconds to eat. Each meal burns 1 wood.</p>
+    <p>Face an animal up close and swing a rock, axe or sword to hunt. Cows give steak and leather, sheep give wool and lamb, and chickens give feathers and chicken meat. Cook the meat at the stove. Craft a <b>leather backpack</b> with two leather and wear it in the Pack slot for six extra spaces.</p>
+    <h2>Throw or drop</h2>
+    <p>Hold an apple and press <b>T</b> to throw it where you look. Press <b>Backspace</b> to drop what you’re holding. In the backpack, select an item and use Drop or Throw. Interact to pick it up again. Apples keep their freshness while stored or held. Discard permanently removes an item.</p>
     <h2>Plant an apple tree</h2>
     <p>Finish an apple to keep its core. Craft a shovel at the bench. Swing it on clear grass and interact with the hole to plant. The sprout grows into a fruiting tree in two minutes. Leave a fallen apple on the ground for 20 minutes and it sinks into the soil. When its replacement matures, the old tree turns to dust.</p>
     <h2>Explore the caves</h2>
@@ -203,5 +206,6 @@ Enoch World</header>
 
 
 
-<script src="src/game.js?v=f38e9df"></script>
+
+<script src="src/game.js?v=c66f65d"></script>
 </body></html>

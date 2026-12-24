@@ -1512,6 +1512,14 @@
     }
     tube(pack,cream,.199,.029,.065,.04,.036,.107);
     tube(pack,ink,.199,.09,.065,.031,.031,.022);
+    const leather=group(pack);
+    leather.name='Leather backpack';
+    box(leather,shoe,0,-.048,.21,.346,.268,.117);
+    box(leather,sand,0,.044,.258,.355,.112,.041);
+    for(const side of [-1,1]){
+      box(leather,strap,.109*side,-.052,.282,.041,.216,.017);
+      box(leather,gold,.109*side,-.036,.296,.059,.043,.016);
+    }
     const limbs=[],wings=group(hips,0,.435,0);
     wings.name='Moldy wings';
     const normalWings=group(torso,0,.435,0);
@@ -1642,7 +1650,7 @@
       root.position.copy(p);
       root.visible=!firstPerson;
       // Keep the bedroll clear of the swimmer’s face in third person.
-      pack.visible=!swimming;
+      pack.visible=!swimming;leather.visible=!!vitals.backpack;
       lion.root.visible=vitals.lion;
       if(vitals.lion)lion.update(travel,swimming,airborne);
       hips.visible=!vitals.small&&!vitals.lion;
@@ -1945,6 +1953,7 @@
       ['forward','Forward','KeyW'],['back','Backward','KeyS'],
       ['left','Move left','KeyA'],['right','Move right','KeyD'],
       ['sprint','Sprint','Shift'],['block','Block','KeyF'],['jump','Jump','Space'],
+      ['throw','Throw apple','KeyT'],['drop','Drop item','Backspace'],
       ['pick','Interact','KeyE'],['inventory','Inventory','Backquote'],['settings','Settings','KeyP'],
       ['closer','Zoom in','KeyI'],['farther','Zoom out','KeyO'],['reset','Reset camera distance','Digit0'],
       ['turnLeft','Turn left','ArrowLeft'],['turnRight','Turn right','ArrowRight'],
@@ -2459,8 +2468,8 @@
   function spoilage(seconds){
     return seconds<0?0:Math.min(1,.61+.39*seconds/rotten);
   }
-  W.rot=(apple,now)=>apple.groundFruit?1:spoilage(now-apple.rotsAt);
-  W.expired=(item,now)=>!item.kind&&now>=item.rotsAt+rotten;
+  W.rot=(apple,now)=>apple.groundFruit?1:spoilage((apple.storedAt??now)-apple.rotsAt);
+  W.expired=(item,now)=>!item.kind&&item.storedAt===undefined&&now>=item.rotsAt+rotten;
   W.orchard=function(scene){
     const rng=W.random(Math.floor(Math.random()*4294967296)),bloom=W.random(Math.floor(Math.random()*4294967296)),trees=[],spawnDelay=5*60;
     function plant(x,z){
@@ -2702,14 +2711,15 @@
 
 ;
 (function(W){
-  W.inventory=function(settings,orchard,eating,woods,rocks,elves,vitals,sound,work,delve,garden){
+  W.inventory=function(settings,orchard,eating,woods,rocks,elves,vitals,sound,work,delve,garden,release){
     const byId=id=>document.getElementById(id);
     const pick=byId('pick'),badge=byId('bagCount'),slots=byId('slots');
     const hold=byId('hold'),discard=byId('discard'),capacity=byId('capacity');
     // Preserve pickup order across two disjoint sets of slots. Hold an item
     // by identity so a swap, fresh pickup or expired apple cannot equip another.
     const hotbar=Array.from(byId('hotbar').children),quick=byId('quickSlots');
-    const items=Array(hotbar.length+24).fill(null),buttons=[];
+    const base=hotbar.length+24;
+    const items=Array(base).fill(null),buttons=[];
     let equipped=null;
     const now=()=>W.uniforms.seconds.value;
     const point=new THREE.Vector3();
@@ -2755,8 +2765,8 @@
       if(on)work.render(stove);
       byId('inventory').scrollTop=0;
     }
-    const worn=Array(10).fill(null);
-    const parts=['Head','Torso','L arm','R arm','L leg','R leg','Helmet','Chest','Legs','Boots'];
+    const worn=Array(11).fill(null);
+    const parts=['Head','Torso','L arm','R arm','L leg','R leg','Pack','Helmet','Chest','Legs','Boots'];
     const body=['M12 2a5 5 0 1 0 .01 10A5 5 0 0 0 12 2ZM4 22v-3q8-9 16 0v3',
       'M8 3q4 6 8 0l6 4-3 5-2-1v10H7V11l-2 1-3-5Z',
       'M13 4q-3-3-6 1L5 15q0 4 4 4h10l1-4-10-1Z','M11 4q3-3 6 1l2 10q0 4-4 4H5l-1-4 10-1Z',
@@ -2767,31 +2777,42 @@
       return item&&worn.includes(item)?items.length+worn.indexOf(item):items.indexOf(item||null);
     }
     function fits(item,i){
-      return i<6?item?.type==='watch':item?.type===W.armourTypes[i-6];
+      return i<6?item?.type==='watch':i===6?item?.type==='backpack':item?.type===W.armourTypes[i-7];
     }
     function wear(i){
+      // Removing a pack must leave room for everything, including the pack.
+      if(i===6&&worn[i]){
+        if(items.filter(Boolean).length>=base)return;
+        for(const extra of items.splice(base))if(extra)items[items.indexOf(null)]=extra;
+        buttons.length=base;
+      }
       const src=worn[i]?items.indexOf(null):selected;
       if(src<0||(!worn[i]&&!fits(items[src],i)))return;
       [worn[i],items[src]]=[items[src],worn[i]];
+      if(i===6&&worn[i])items.push(...Array(6).fill(null));
       selected=src;
       render();
     }
     function gear(){
       const accessories=byId('accessories'),armour=byId('armour');
       accessories.replaceChildren();armour.replaceChildren();
-      vitals.armour=worn.slice(6);
+      vitals.armour=worn.slice(7);
+      vitals.backpack=!!worn[6];
       byId('defence').textContent=vitals.protection+'%';
       worn.forEach((item,i)=>{
         const button=document.createElement('button');
         const ghost=i<6?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6"><path d="'+body[i]+'"/></svg>':
-          W.toolIcon({type:W.armourTypes[i-6],tier:1});
+          W.toolIcon({type:i===6?'backpack':W.armourTypes[i-7],tier:1});
         button.innerHTML=(item?W.toolIcon(item):ghost)+'<span>'+parts[i]+'</span>';
         button.title=item?'Remove '+W.toolName(item):'Equip on '+parts[i];
-        button.setAttribute('aria-label',parts[i]+(item?', '+button.title:' slot'));
+        button.setAttribute('aria-label',(i===6?'Backpack':parts[i])+(item?', '+button.title:' slot'));
         button.classList.toggle('worn',!!item);
         button.disabled=item?!items.includes(null):!fits(items[selected],i);
+        if(i===6&&item&&items.filter(Boolean).length>=base){
+          button.disabled=true;button.title='Free space before removing the backpack';
+        }
         button.onclick=()=>wear(i);
-        (i<6?accessories:armour).append(button);
+        (i<7?accessories:armour).append(button);
       });
     }
     if(work){
@@ -2820,7 +2841,7 @@
       badge.hidden=!used;
       badge.textContent=used;
       const ready=items.slice(0,hotbar.length).filter(Boolean).length;
-      capacity.textContent=(used-ready)+' / 24';
+      capacity.textContent=(used-ready)+' / '+(items.length-hotbar.length);
       byId('barCount').textContent=ready+' / '+hotbar.length;
       if(!items.includes(equipped))equipped=null;
       // Standing against a trunk can put the interaction prompt directly
@@ -2831,7 +2852,7 @@
     }
     function take(){
       if(settings.paused)return;
-      if(local){
+      if(local&&!local.recover){
         if(local.harvest){local.harvest()}
         else if(local.label==='Workbench'||local.stove){
           if(!settings.browsing)byId('inventoryButton').click();
@@ -2840,12 +2861,14 @@
         else{close();delve.travel(local)}
         local=null;pick.hidden=true;return;
       }
-      if(delve?.inside)return;
-      if(atCounter){trade();return}
+      if(!local&&delve?.inside)return;
+      if(!local&&atCounter){trade();return}
       const next=items.indexOf(null);
       if(next<0)return;
-      const item=woods.nearby?woods.pick(now()):orchard.pick(now())||rocks?.pick(now());
+      const item=local?.recover?local.recover():woods.nearby?woods.pick(now()):orchard.pick(now())||rocks?.pick(now());
       if(!item)return;
+      local=null;
+      if(!item.kind)item.storedAt=now();
       items[next]=item;
       sound?.pickup(item.kind==='rock');
       selected=next;
@@ -2855,9 +2878,24 @@
     pick.onclick=()=>{take();pick.blur()};
     function refreshHold(){
       hold.disabled=!items[selected];
-      hold.textContent=items[selected]?.kind==='armour'?'Wear':equipped&&equipped===items[selected]?'Put away':'Hold';
+      byId('drop').disabled=hold.disabled;
+      byId('throw').hidden=hold.disabled||!!items[selected]?.kind;
+      hold.textContent=['accessory','armour'].includes(items[selected]?.kind)?'Wear':equipped&&equipped===items[selected]?'Put away':'Hold';
     }
-    function update(p,time,camera,away=false,livestock=null){
+    function drop(thrown=false){
+      if(settings.paused||vitals?.dead||settings.browsing&&!panel.hidden)return;
+      const i=settings.browsing?selected:items.indexOf(equipped);
+      const item=items[i];
+      if(!item||thrown&&item.kind||!release?.(item,thrown))return;
+      items[i]=null;
+      if(settings.browsing){
+        render();
+        if(thrown)close();
+      }else count();
+    }
+    byId('drop').onclick=()=>drop(false);
+    byId('throw').onclick=()=>drop(true);
+    function update(p,time,camera,away=false,livestock=null,dropped=null){
       let changed=false;
       for(let i=items.length-1;i>=0;i--){
         if(!items[i]||!W.expired(items[i],time))continue;
@@ -2876,19 +2914,19 @@
       }
       const indoor=delve?.inside;
       const bench=work?.update(p,time,away||indoor);
-      local=away?null:delve?.near(p)||(!indoor&&garden?.near(p))||bench||livestock;
+      local=away?null:(items.includes(null)&&dropped)||delve?.near(p)||(!indoor&&garden?.near(p))||bench||livestock||dropped;
       const nearby=!indoor&&orchard.update(p,time);
       const rock=!indoor&&rocks?.update(p,time);
       atCounter=!indoor&&!!vitals?.fungus&&elves.nearby(p);
       const golden=goldenCount();
       const target=local||(indoor?null:atCounter?elves.counter:woods.target||nearby||rock);
       if(!target||settings.browsing){pick.hidden=true;return}
-      const full=!local&&!atCounter&&!items.includes(null);
+      const full=(!local||local.recover)&&!atCounter&&!items.includes(null);
       const name=woods.nearby?'chicken of the woods':
         !nearby?'rock':nearby.kind?names[nearby.kind].toLowerCase():'apple';
       const missing=atCounter&&golden<elves.price;
       const offer=atCounter&&(missing?'Golden mushrooms · '+golden+'/'+elves.price:'Trade '+elves.price+' for antidote');
-      const label=local?local.label:atCounter?offer:full?'Bag full':navigator.maxTouchPoints?'Interact':'to interact';
+      const label=full?'Bag full':local?local.label:atCounter?offer:navigator.maxTouchPoints?'Interact':'to interact';
       const disabled=full||missing;
       if(pick.disabled!==disabled)pick.disabled=disabled;
       if(pick.lastChild.textContent!==label)pick.lastChild.textContent=label;
@@ -2949,8 +2987,8 @@
       discard.disabled=selected<0;
     }
     function equip(i){
-      if(items[i]?.kind==='armour'){
-        selected=i;wear(6+W.armourTypes.indexOf(items[i].type));return;
+      if(['accessory','armour'].includes(items[i]?.kind)){
+        selected=i;wear(items[i].type==='backpack'?6:7+W.armourTypes.indexOf(items[i].type));return;
       }
       equipped=equipped===items[i]?null:items[i];
       selected=i;
@@ -2981,7 +3019,7 @@
       render();
     };
     hold.onclick=()=>equip(selected);
-    return {take,update,close,useSlot,useHeld,get equipped(){return equipped},get hasWatch(){return worn.some(t=>t?.type==='watch')}};
+    return {take,drop,update,close,useSlot,useHeld,get equipped(){return equipped},get hasWatch(){return worn.some(t=>t?.type==='watch')}};
   };
 })(Enoch);
 
@@ -4187,6 +4225,7 @@ Enoch.samples={
 ;
 (function(W){
   const T=THREE,{sin,cos,hypot,PI}=Math;
+  const health=[12,24,6];
   const species=['Sheep','Cow','Hen'],actions=['Gather wool','Milk cow','Collect egg'];
   function model(kind){
     const root=new T.Group(),b=W.sceneryBatch(),face=W.sceneryBatch();
@@ -4271,15 +4310,45 @@ Enoch.samples={
         const root=models[kind].clone();
         root.position.set(x,0,z);root.rotation.y=PI+2*rng()-1;
         root.scale.setScalar(.93+.13*rng());scene.add(root);
-        herd.push({root,x,z,kind,ready:0,next:0,phase:rng()*6,stride:0,
+        herd.push({root,x,z,kind,hp:health[kind],respawn:0,ready:0,next:0,phase:rng()*6,stride:0,
           head:root.children[1],left:root.children[2],right:root.children[3]});
         break;
       }
+    }
+    function strike(p,yaw,item,now){
+      const damage=item.kind==='rock'?4:item.type==='axe'?7+3*item.tier:
+        item.type==='sword'?[12,20,32,48][item.tier]:0;
+      if(!damage)return false;
+      let target=null,best=2.65;
+      for(const animal of herd){
+        if(!animal.hp)continue;
+        const pos=animal.root.position,dx=p.x-pos.x,dz=p.z-pos.z;
+        const d=hypot(dx,dz,p.y);
+        if(d<best&&dx*sin(yaw)+dz*cos(yaw)>=.56*d){best=d;target=animal}
+      }
+      if(!target)return false;
+      const {root,kind}=target;
+      target.hp=Math.max(0,target.hp-damage);
+      sound.slash(true);
+      if(target.hp){
+        target.recoil=now+.23;
+        work.message(species[kind]+'  ·  '+target.hp+' HP');
+      }else{
+        root.visible=false;target.respawn=now+180;
+        work.harvest(kind);
+      }
+      return true;
     }
     function update(p,now,dt){
       let closest=null,best=2.45;
       for(const animal of herd){
         const {root,head,left,right,x,z,kind}=animal,pt=root.position;
+        if(!animal.hp){
+          if(now<animal.respawn)continue;
+          if(clear(x,z))pt.set(x,0,z);
+          animal.hp=health[kind];animal.ready=now;
+        }
+        root.rotation.z=animal.recoil>now?.18*sin((animal.recoil-now)*PI/.23):0;
         const d=pt.distanceTo(p);
         root.visible=d<145;
         if(!root.visible)continue;
@@ -4311,17 +4380,23 @@ Enoch.samples={
       }
       return closest;
     }
-    return {update};
+    return {update,strike};
   };
 })(Enoch);
 
 ;
 (function(W){
-  const T=THREE,materials=['Wood','Stone','Iron','Diamond','Core','Wool','Milk','Egg'];
-  const tones=['#dfa264','#98abbc','#e6e8ee','#59eedd','#ffe6aa','#fff8db','#c8edff','#ffdc8f'];
+  const T=THREE,materials=['Wood','Stone','Iron','Diamond','Core','Wool','Milk','Egg','Steak','Leather','Lamb','Feathers','Chicken'];
+  const tones=['#dfa264','#98abbc','#e6e8ee','#59eedd','#ffe6aa','#fff8db','#c8edff','#ffdc8f','#e46e61','#c7854b','#eb9778','#d5e8ff','#ffc29a'];
   W.armourTypes=['helmet','chestplate','leggings','boots'];
   W.armourColours=tones;
   const pictures={
+    steak:'M4 13Q9 3 20 5T28 18Q27 28 20 27L8 24Q0 22 4 13ZM10 12A4 4 0 1 0 17 13A4 4 0 1 0 10 12',
+    leather:'M8 3Q15 9 24 3L29 9Q21 15 28 23L21 29 16 25 10 29 4 24Q10 15 3 9Z',
+    lamb:'M7 15Q4 5 15 4T28 13Q26 21 16 19L9 25Q9 31 5 28L3 24Q4 21 7 22L11 17ZM14 12A3 3 0 1 0 20 11A3 3 0 1 0 14 12',
+    feathers:'M4 28 9 22Q3 6 27 3L25 13 19 15 23 16Q20 23 10 23ZM9 23 21 9',
+    chicken:'M10 16Q9 7 18 4Q29 2 29 12Q27 21 17 21L10 25Q9 31 5 28L2 24Q3 20 7 21Z',
+    backpack:'M12 7V4H20V7M5 26V14Q5 6 16 6T27 14V26Q27 29 23 29H9Q5 29 5 26ZM9 17H23V25H9ZM6 13H26M13 12H19V15H13Z',
     wool:'M8 25Q0 21 5 14Q3 7 11 8Q17 0 22 8Q30 7 28 17Q32 24 23 26Q16 31 8 25ZM10 16Q14 10 18 15T14 21',
     milk:'M11 3H21V8L25 15V28H7V15L11 8ZM11 9H21M7 17H25',
     egg:'M16 3Q24 3 26 18T16 29Q4 28 6 18T16 3Z',
@@ -4349,7 +4424,7 @@ Enoch.samples={
       (handle?'<path fill="#c98751" d="M3 26 18 8 22 11 7 30Z"/>':'')+
       '<path d="'+pictures[type]+'"/></svg>';
   }
-  W.toolName=item=>item.type==='watch'?'Pocket watch':materials[item.tier]+' '+item.type;
+  W.toolName=item=>item.type==='backpack'?'Leather backpack':item.type==='watch'?'Pocket watch':materials[item.tier]+' '+item.type;
   W.toolIcon=item=>icon(item.type,item.tier);
   W.toolModel=function(item){
     const b=W.sceneryBatch(),color=tones[item.tier],group=new T.Group();
@@ -4425,6 +4500,11 @@ Enoch.samples={
       stock[type]+=n;
       message('+'+n+' '+materials[type]+'  ·  '+stock[type]);
     }
+    function harvest(kind){
+      const pair=[[5,10],[8,9],[11,12]][kind];
+      for(const i of pair)stock[i]++;
+      message(pair.map(i=>'+1 '+(i===12?'Chicken meat':materials[i])).join('  ·  '));
+    }
     function setBench(level,spot){
       if(bench){
         scene.remove(bench);
@@ -4470,6 +4550,9 @@ Enoch.samples={
       const heading=document.createElement('h2');heading.textContent='Camp';panel.append(heading);
       furnish('bed','Bed',[3,0,0,0,0,2],'Sleep until morning');
       furnish('stove','Stone stove',[1,8],'Wood-fired cooking');
+      const pack=bag.tool('backpack'),cost=materials.map(name=>name==='Leather'?2:0);
+      action('craft-backpack','backpack',9,'Leather backpack',pack?'Already crafted':'6 extra slots',pack?[]:cost,
+        !pack&&bag.slot('backpack')>=0,()=>bag.give({kind:'accessory',type:'backpack',tier:9}));
     }
     function cook(title){
       title.textContent='Stone stove';
@@ -4478,7 +4561,7 @@ Enoch.samples={
         action('meal','egg',7,dish.name,done?'Eat at the stove':'Cooking…',[],false,()=>false);
         return;
       }
-      const recipe=(id,name,food,cost)=>action(id,'egg',7,name,'Restores '+food+' hunger',cost,stoveReach,()=>{
+      const recipe=(id,name,food,cost,ingredient=7)=>action(id,materials[ingredient].toLowerCase(),ingredient,name,'Restores '+food+' hunger',cost,stoveReach,()=>{
         if(!stoveReach||dish)return false;
         dish={name,food,ready:W.uniforms.seconds.value+5};
         camp.stove.getObjectByName('Fire').visible=true;
@@ -4486,12 +4569,16 @@ Enoch.samples={
         return true;
       });
       recipe('cook-egg','Fried egg',25,[1,0,0,0,0,0,0,1]);
-      recipe('cook-milk','Warm milk',15,[1,0,0,0,0,0,1]);
+      recipe('cook-milk','Warm milk',15,[1,0,0,0,0,0,1],6);
       recipe('cook-omelette','Omelette',50,[1,0,0,0,0,0,1,1]);
+      for(const [i,name,food] of [[8,'Grilled steak',60],[10,'Roast lamb',50],[12,'Roast chicken',40]]){
+        const cost=materials.map((_,j)=>j===0||j===i?1:0);
+        recipe('cook-'+materials[i].toLowerCase(),name,food,cost,i);
+      }
     }
     function render(stove=cooking){
       cooking=stove;
-      panel.innerHTML='<div id="materials">'+materials.map((name,i)=>'<div>'+icon(name.toLowerCase(),i)+'<b>'+amount(i)+'</b><small>'+name+'</small></div>').join('')+'</div>';
+      panel.innerHTML='<div id="materials">'+materials.map((name,i)=>i>=8&&!amount(i)?'':'<div>'+icon(name.toLowerCase(),i)+'<b>'+amount(i)+'</b><small>'+name+'</small></div>').join('')+'</div>';
       const title=document.createElement('h2');panel.append(title);
       if(cooking&&stoveReach){cook(title);return}
       title.textContent=tier<0?'Hand crafting':materials[tier]+' workbench';
@@ -4568,7 +4655,7 @@ Enoch.samples={
       }
       return overlaps(bench,.98,.49,1.45)||overlaps(camp.bed,1.13,.61,.74)||overlaps(camp.stove,.67,.59,1.45);
     }
-    return {collect,message,update,blocked,render,spendCore(){if(!stock[4])return false;stock[4]--;return true},connect(api){bag=api}};
+    return {collect,harvest,message,update,blocked,render,spendCore(){if(!stock[4])return false;stock[4]--;return true},connect(api){bag=api}};
   };
 })(Enoch);
 
@@ -4989,7 +5076,7 @@ Enoch.samples={
       document.getElementById('caveBearing').textContent='Nearest cave · '+describe(closest);
       document.getElementById('bossBearing').textContent='Mountain dungeon · '+describe(sites.find(t=>t.dungeon));
     }
-    return {blocked,update,near,travel,leave,swing,directions,room,get inside(){return !!active}};
+    return {blocked,update,near,travel,leave,swing,directions,room,get site(){return active},get inside(){return !!active}};
   };
 })(Enoch);
 
@@ -5092,7 +5179,132 @@ Enoch.samples={
         }
       }
     }
-    return {dig,near,plant,update};
+    function sprout({x,z},now){
+      if(plots.length>=64||W.ground(x,z)!==0||forest.blocked(x,0,z,2.7)||work.blocked(x,.4,z,2)||
+         Math.hypot(x-W.spawn.x,z-W.spawn.z)<1.8||plots.some(t=>Math.hypot(t.x-x,t.z-z)<3)||
+         W.ground(x+2.1,z-.55)!==0)return;
+      const tree=orchard.sow(x,z,now);
+      if(!tree)return;
+      const mesh=template.clone();mesh.position.set(x,0,z);scene.add(mesh);
+      plots.push({x,z,tree,mesh,start:now,hole:false});
+      grow(tree.mesh,tree.slot,tree,0);
+    }
+    return {dig,near,plant,update,sprout};
+  };
+})(Enoch);
+
+;
+(function(W){
+  const T=THREE;
+  // Keep each item in the room where it landed. The mine scene is reused by many entrances.
+  W.drops=function(scene,orchard,woods,delve,work,garden,solid){
+    const loose=[],templates=new Map();
+    const red=new T.Color(0xe42118),brown=new T.Color(0x735033);
+    function model(item){
+      const key=item.type||item.kind||'apple';
+      const id=key+'-'+(item.tier||0)+(item.moldy?'-mold':'');
+      if(!templates.has(id)){
+        let mesh;
+        if(!item.kind){
+          mesh=new T.Mesh(orchard.held.geometry,new T.MeshLambertMaterial({vertexColors:true}));
+          mesh.add(orchard.held.children[0].clone());
+        }else if(item.kind==='tool'){
+          mesh=W.toolModel(item);mesh.rotation.z=1.5;mesh.scale.setScalar(.7);
+        }else if(item.kind==='rock'){
+          mesh=new T.Mesh(new T.DodecahedronGeometry(.21),new T.MeshLambertMaterial({color:0x8b949b}));
+          mesh.scale.set(1.3,.83,1.1);
+        }else if(item.kind==='armour'||item.kind==='accessory'){
+          const box=W.sceneryBatch();mesh=new T.Group();
+          box.box(W.armourColours[item.tier],0,0,0,.5,.34,.38);
+          box.box(0x723715,0,0,0,.094,.351,.391);box.box(0xe5b759,0,0,.21,.094,.112,.04);
+          box.build(mesh,'Gear');
+        }else{
+          const base=item.kind==='woods'?woods.held:item.kind==='mane'?orchard.heldMane:orchard.heldMushroom;
+          mesh=new T.Mesh(base.geometry,base.material.clone());
+          if(item.kind==='mane')mesh.material.color.setHex(item.moldy?0x729657:0xffffff);
+          mesh.scale.setScalar(item.kind==='woods'?.35:.49);
+        }
+        templates.set(id,mesh);
+      }
+      const mesh=templates.get(id).clone();
+      if(!item.kind){mesh.material=mesh.material.clone();mesh.scale.setScalar(item.size)}
+      mesh.name='Dropped '+key;
+      return mesh;
+    }
+    function release(item,thrown,p,yaw,pitch,now){
+      if(loose.length>=160){work.message('Too many items on the ground');return false}
+      if(!item.kind){
+        item.rotsAt+=now-item.storedAt;delete item.storedAt;
+      }
+      const mesh=model(item),launch=thrown?Math.min(1.54,pitch+.36):0;
+      const speed=thrown?14:2.55,forward=Math.cos(launch)*speed;
+      const v=new T.Vector3(-Math.sin(yaw)*forward,thrown?Math.sin(launch)*speed:0,-Math.cos(yaw)*forward);
+      mesh.position.copy(p);mesh.position.y+=thrown?1.46:1;
+      if(thrown){
+        mesh.position.x+=.31*Math.cos(yaw);
+        mesh.position.z-=.31*Math.sin(yaw);
+      }
+      (delve.inside?delve.room:scene).add(mesh);
+      loose.push({mesh,item,v,room:delve.site,air:true,thrown});
+      return true;
+    }
+    function remove(t){
+      t.mesh.removeFromParent();
+      if(!t.item.kind)t.mesh.material.dispose();
+      loose.splice(loose.indexOf(t),1);
+    }
+    function move(t,dt,now){
+      const {mesh,v,room}=t,q=mesh.position;
+      for(let left=dt;left>0;left-=1/90){
+        const h=Math.min(left,1/90);
+        const x=W.wrap(q.x+v.x*h),z=W.wrap(q.z+v.z*h);
+        const y=q.y+v.y*h-4.905*h*h;
+        v.y-=9.81*h;
+        if(room&&y>6.7)v.y=-Math.abs(v.y)*.3;
+        if(room?delve.blocked(x,y,z,.15,false):solid(x,y,z,.15,true)){
+          v.x*=-.15;v.z*=-.15;
+        }else{q.x=x;q.z=z}
+        if(t.thrown)mesh.rotation.x-=h*8;
+        const floor=(room?0:Math.max(W.ground(q.x,q.z),W.waterLevel))+.18;
+        q.y=Math.max(floor,y);
+        if(y<=floor){t.air=false;t.landed=now;break}
+      }
+    }
+    function update(p,dt,now){
+      let nearest=null,best=2.3;
+      for(let i=loose.length-1;i>=0;i--){
+        const t=loose[i],{mesh,item}=t,q=mesh.position;
+        mesh.visible=t.room===delve.site;
+        if(!mesh.visible)continue;
+        if(t.air)move(t,dt,now);
+        if(!item.kind){
+          const rot=W.rot(item,now);
+          mesh.material.color.copy(red).lerp(brown,rot);mesh.children[0].visible=rot>0;
+          if(rot&&!t.air){
+            const age=now-Math.max(item.rotsAt,t.landed);
+            if(age>=1200){
+              if(!t.room)garden.sprout(q,now);
+              remove(t);continue;
+            }
+            q.y=(t.room?0:Math.max(W.ground(q.x,q.z),W.waterLevel))+.18-.39*age/1200;
+          }
+        }else if(item.kind==='woods')mesh.geometry=now>=item.rotsAt?woods.held.userData.moldy:woods.held.userData.fresh;
+        if(t.air)continue;
+        const d=p.distanceTo(q);
+        if(d<best){
+          best=d;
+          const name=item.type?W.toolName(item):({rock:'rock',golden:'golden mushroom',mane:"lion’s mane",woods:'chicken of the woods'})[item.kind]||'apple';
+          nearest={x:q.x,y:q.y+.32,z:q.z,label:'Pick up '+name,recover(){
+            if(!loose.includes(t))return null;
+            remove(t);
+            if(!item.kind&&W.rot(item,now)>0){item.groundFruit=true;item.rotsAt=now}
+            return item;
+          }};
+        }
+      }
+      return nearest;
+    }
+    return {release,update};
   };
 })(Enoch);
 
@@ -5183,6 +5395,7 @@ Enoch.samples={
   const delve=W.caves(scene,forest,sound,vitals,work,changeRoom);
   const farm=W.farm(scene,forest,work,delve,sound);
   const garden=W.garden(scene,forest,orchard,work);
+  const drops=W.drops(scene,orchard,woods,delve,work,garden,solid);
   eating.onCore=()=>work.collect(4,1);
   function buildSite(){
     if(delve.inside||!grounded||swimming||flying||p.y!==0)return null;
@@ -5275,7 +5488,8 @@ Enoch.samples={
     e.preventDefault();shield.setPointerCapture(e.pointerId);keys.add('block');
   };
   shield.onlostpointercapture=shield.onpointercancel=shield.onpointerup=()=>keys.delete('block');
-  const controls=settings.controls,inventory=W.inventory(settings,orchard,eating,woods,rocks,elves,vitals,sound,work,delve,garden);
+  const controls=settings.controls,inventory=W.inventory(settings,orchard,eating,woods,rocks,elves,vitals,sound,work,delve,garden,
+    (item,thrown)=>!fallen&&drops.release(item,thrown,p,yaw,pitch,W.uniforms.seconds.value));
   // A swipe on the canvas can suppress the next synthetic click on mobile.
   // Handle releases inside the button once, even with the stick still held.
   for(const button of [document.getElementById('pick'),
@@ -5293,6 +5507,10 @@ Enoch.samples={
     const action=controls.action(e.code);
     if(!action||action==='inventory'||action==='settings')return;
     e.preventDefault();
+    if(action==='throw'||action==='drop'){
+      if(!e.repeat)inventory.drop(action==='throw');
+      return;
+    }
     if(action.startsWith('slot')){
       if(!e.repeat)inventory.useSlot(Number(action.slice(4)));
       return;
@@ -5319,6 +5537,7 @@ Enoch.samples={
       swingAt=now;
       cooldown=item.kind==='rock'?.55:[.5,.44,.39,.34][item.tier];
       if(delve.inside){delve.swing(p,yaw,item,now);return}
+      if(farm.strike(p,yaw,item,now))return;
       if(item.type==='shovel'){
         if(grounded&&!swimming)garden.dig(p,yaw,work,delve);
         return;
@@ -5609,7 +5828,8 @@ Enoch.samples={
     delve.update(p,yaw,now,dt,guard);
     const first=follow(dt);
     const livestock=!indoor&&farm.update(p,now,dt);
-    inventory.update(p,now,camera,flying||swimming||!grounded,livestock);
+    const dropped=drops.update(p,dt,now);
+    inventory.update(p,now,camera,flying||swimming||!grounded,livestock,dropped);
     const cooling=now-swingAt<cooldown;
     if(cooling||hotbar.classList.contains('cooling')){
       hotbar.classList.toggle('cooling',cooling);
