@@ -1513,7 +1513,7 @@
       target.applyQuaternion(rotation.invert());
       left.elbow.quaternion.slerp(rotation.setFromUnitVectors(down,target),factor);
     }
-    function animate({dt,time,dir,heading,weight,stride,speed,airborne,vy,floor,p,item,gear,progress,guard,wings}){
+    function animate({dt,time,dir,heading,weight,stride,speed,airborne,vy,floor,p,item,gear,progress,guard,wings,recoil=0,braceFall=false}){
       const travel=hypot(dir.x,dir.z);
       const sideways=travel?(dir.x*cos(heading)-dir.z*sin(heading))/travel:0;
       const ahead=travel?-(dir.x*sin(heading)+dir.z*cos(heading))/travel:1;
@@ -1537,7 +1537,7 @@
       const load=weapon?ease(0,.28,progress)*(1-ease(.28,.55,progress)):0;
       const hit=weapon?ease(.27,.55,progress)*(1-ease(.59,1,progress)):0;
       const strike=load+hit;
-      const crouch=.13*squash+.052*brace+(chopping?.105:.056)*hit;
+      const crouch=.13*squash+.052*brace+(chopping?.105:.056)*hit+recoil*(braceFall?.14:.065);
       hips.position.x=.024*moving*cos(stride-1.09)+.04*(load-hit);
       hips.position.y=.883-.015*moving-.004*breathing-crouch-.12*Math.abs(rise)
         -moving*lerp(.023,.046,sprint)*cos(phase-.7)-air*(.038+.066*float);
@@ -1569,7 +1569,9 @@
         const bend=.25+(.15+.88*sprint)*moving+.16*pump+.22*air;
         arm.rotation.set(lerp(shoulder-.43*squash,1.45,brace),0,
           s*lerp(.133+.045*moving+.037*pump+.47*air+.25*squash,.32,brace),'XYZ');
-        elbow.rotation.set(lerp(bend,1.2,brace),0,0);
+        arm.rotation.x+=recoil*(braceFall?.67:.34);
+        arm.rotation.z+=s*recoil*(braceFall?.57:.22);
+        elbow.rotation.set(lerp(bend,1.2,brace)+recoil*(braceFall?.18:.67),0,0);
       }
       if(guard||!item||wings)return;
       if(weapon){
@@ -1986,7 +1988,8 @@
     const ball=(parent,m,...v)=>part(parent,sphere,m,...v);
     const tube=(parent,m,x,y,z,top,bottom,height,depth=1)=>
       part(parent,new T.CylinderGeometry(top,bottom,height,12),m,x,y,z,1,1,depth);
-    const root=group(scene),hips=group(root,0,.895),torso=group(hips);
+    const root=group(scene),hips=group(root,0,.895),flinch=group(hips),torso=group(flinch);
+    flinch.name='Hit reaction';
     root.name='Hiker';
     ball(hips,pants,0,.012,0,.213,.135,.152);
     tube(torso,jacket,0,.27,0,.267,.195,.47,.645);
@@ -2183,6 +2186,17 @@
     }
     function pose(p,dir,dt,travel,airborne,firstPerson,yaw,aiming,flying,pitch,swimming,equipped,progress=1,guard=false,vy=0){
       const swing=Math.sin(PI*progress);
+      const {kind,amount,side:tilt}=vitals.reaction;
+      // Fatal impacts hand the pose directly to the ragdoll solver.
+      const recoil=vitals.dead?0:amount;
+      const braceFall=kind==='fall';
+      // Isolate the hit from aiming, locomotion, and the pose held during flight.
+      const lean=braceFall?-.38:kind==='hit'?.36:kind==='drowning'?.21:-.32;
+      const twist=kind==='hit'||kind==='drowning'?tilt*recoil:0;
+      flinch.rotation.set(lean*recoil,.2*twist,.18*twist);
+      for(const animal of [bird.root,lion.root]){
+        animal.rotation.set(.63*lean*recoil,.12*tilt*recoil,.14*tilt*recoil);
+      }
       spread(vitals.mold);ward.visible=guard;
       armour(vitals.armour);
       hood.visible=!vitals.armour?.[1];
@@ -2223,7 +2237,7 @@
         const load=T.MathUtils.smoothstep(progress,0,.28)*(1-T.MathUtils.smoothstep(progress,.28,.55));
         const hit=T.MathUtils.smoothstep(progress,.27,.55)*(1-T.MathUtils.smoothstep(progress,.59,1));
         tool.position.set(.055+side*(.225-.153*hit+.013*weight*sin(stride)),
-          -.345+.105*load+.017*weight*cos(2*stride),-.15-.21*hit);
+          -.345+.105*load+.017*weight*cos(2*stride)-.079*recoil,-.15-.21*hit+.047*recoil);
         tool.rotation.set(2.15+.36*load-.36*hit,.08*load+.14*hit,-.2-.18*load+.15*hit);
         if(eyeGear)eyeGear.rotation.x=1+.19*load-.47*hit;
       }
@@ -2306,7 +2320,9 @@
       }
       const floor=root.parent.userData.floor||W.ground;
       motion.animate({dt,time,dir,heading,weight,stride,speed,airborne,vy,floor,p,item,
-        gear:armed?gear:null,progress,guard,wings:wings.visible||normalWings.visible});
+        gear:armed?gear:null,progress,guard,wings:wings.visible||normalWings.visible,recoil,braceFall});
+      head.rotation.x-=.22*recoil;
+      head.rotation.z-=tilt*.13*recoil;
     }
     function fall(velocity,spin=0){
       ward.visible=false;
@@ -2788,6 +2804,22 @@
   W.vitals=function(woods,random=()=>Math.random()){
     const levels={health:100,stamina:100,hunger:100};
     const targets={...levels};
+    // Simulation time keeps the recoil and screen edge in sync when paused.
+    const reaction={kind:'',age:1,side:1,power:0,
+      get amount(){
+        if(this.age>=.58)return 0;
+        const t=Math.max(0,(this.age-.09)/.49);
+        return this.power*Math.min(1,.4+8*this.age)*(1-t*t*(3-2*t));
+      }
+    };
+    function react(kind,loss){
+      if(loss<=0||god)return;
+      // Continuous drains pulse occasionally instead of restarting every frame.
+      const drain=kind==='hunger'||kind==='drowning'||kind==='mold';
+      if(drain&&reaction.age<.8&&levels.health>0)return;
+      reaction.kind=kind;reaction.age=0;reaction.side*=-1;
+      reaction.power=drain?(kind==='drowning'?.62:.44):Math.min(1,.28+.15*Math.sqrt(loss));
+    }
     const meters=Object.keys(levels).map(name=>{
       const el=document.getElementById(name);
       return {name,el,number:el.querySelector('b'),last:100};
@@ -2895,10 +2927,12 @@
       winded=drowning=winged=feathered=false;
       rotSeconds=null;
       cooldown=visionSeconds=recovery=0;clearRegen();
+      reaction.age=1;reaction.kind='';reaction.power=0;reaction.side=1;
       levels.health=levels.stamina=levels.hunger=100;
       display();
     }
     function update(dt,activity='rest'){
+      reaction.age=Math.min(1,reaction.age+dt);
       if(!levels.health)return;
       if(god){
         wander(dt);
@@ -2941,18 +2975,21 @@
         const healTime=Math.max(0,Math.min(fedTime,drowning?dt-emptyTime:dt)-delay);
         levels.health=Math.min(100,levels.health+2*healTime);
       }
-      levels.health-=dt-fedTime;
-      if(drowning)levels.health-=25*emptyTime;
+      const starvation=dt-fedTime,waterDamage=drowning?25*emptyTime:0;
+      levels.health-=starvation+waterDamage;
+      if(waterDamage>0)react('drowning',waterDamage);
+      else if(starvation>0)react('hunger',starvation);
       if(infected){
         // Cross one damage threshold each second, even on uneven frames.
         const next=Math.min(14,rotSeconds+dt);
         const damage=Math.floor(next+1e-7)-Math.floor(rotSeconds+1e-7);
         rotSeconds=next;
         levels.health-=damage;
+        react('mold',damage);
       }
       if(visionSeconds>0){
         visionSeconds-=dt;
-        if(visionSeconds<1e-7)levels.health=0;
+        if(visionSeconds<1e-7){react('visions',levels.health);levels.health=0}
       }
       if(levels.health<1e-7)levels.health=visionSeconds=0;
       display();
@@ -2965,8 +3002,9 @@
       display();
       return true;
     }
-    function hurt(damage){
+    function hurt(damage,kind='hit'){
       if(god||damage<=0||!levels.health)return;
+      react(kind,damage);
       levels.health=Math.max(0,levels.health-damage);
       recovery=5;
       display();
@@ -2979,7 +3017,7 @@
       const cushion=3+Math.min(4,Math.max(0,depth))*4;
       const excess=Math.max(0,drop-cushion);
       // A 14 m drop onto land takes 25 HP. Larger impacts rise more steeply.
-      hurt(Math.round(excess*25/11+.19*Math.max(0,excess-11)**2));
+      hurt(Math.round(excess*25/11+.19*Math.max(0,excess-11)**2),'fall');
     }
     function bite(kind){
       if(!levels.health)return;
@@ -2997,7 +3035,7 @@
     function dine(amount){
       levels.hunger=Math.min(100,levels.hunger+amount);display();
     }
-    return {rest,dine,setGod(enabled){god=enabled;display()},
+    return {reaction,rest,dine,setGod(enabled){god=enabled;display()},
       setStat(name,value){
         if(!god||!Object.hasOwn(targets,name)||!Number.isFinite(value))return;
         targets[name]=Math.min(100,Math.max(name==='health'?1:0,Math.round(value)));
@@ -5147,7 +5185,7 @@ Enoch.samples={
 (function(W){
   const T=THREE,{sin,cos,hypot,PI}=Math;
   const health=[12,24,6];
-  const species=['Sheep','Cow','Hen'],actions=['Gather wool','Milk cow','Collect egg'];
+  const species=['Sheep','Cow','Hen'],actions=['Gather wool','Milk cow'];
   function model(kind){
     const root=new T.Group(),b=W.sceneryBatch(),face=W.sceneryBatch();
     const cow=kind===1,hen=kind===2,ivory=0xfff4d9,dark=0x30272b,pink=0xf79c89;
@@ -5246,6 +5284,28 @@ Enoch.samples={
       }
       rope.visible=true;rope.instanceMatrix.needsUpdate=true;
     }
+    const eggs=[],shell=W.sceneryBatch(),template=new T.Group();
+    template.name='Egg';
+    const shape=new T.SphereGeometry(1,14,10),points=shape.attributes.position;
+    for(let i=0;i<points.count;i++){
+      const y=points.getY(i),r=.132*(1-.19*y);
+      points.setXYZ(i,points.getX(i)*r,y*.176,points.getZ(i)*r);
+    }
+    shell.add(shape,0xfff4d5,0,0,0);
+    for(let i=0;i<16;i++){
+      const h=.8*sin(i*3.64),r=.132*(1-.19*h)*Math.sqrt(1-h*h);
+      shell.add(new T.IcosahedronGeometry(.009+.004*(i%2),0),0xc78b55,r*sin(i*2.4),h*.176,r*cos(i*2.4));
+    }
+    shell.build(template,'Speckled shell');
+    function lay(hen,now){
+      const {position:pt,rotation}=hen.root;
+      const mesh=template.clone(),x=pt.x+.48*sin(rotation.y),z=pt.z+.48*cos(rotation.y);
+      const free=W.ground(x,z)===0&&!forest.blocked(x,0,z,.15)&&!work.blocked(x,.4,z,.15)&&!caves.blocked(x,.45,z,.15,false);
+      mesh.position.set(free?x:pt.x,.42,free?z:pt.z);
+      mesh.rotation.z=.24;scene.add(mesh);
+      eggs.push({mesh,born:now});
+      hen.ready=now+60;
+    }
     const models=species.map((_,i)=>model(i));
     const clear=(x,z)=>W.ground(x,z)===0&&!forest.blocked(x,0,z,1.5)&&
       !work.blocked(x,.4,z,1.15)&&!caves.blocked(x,.45,z,1.3,false);
@@ -5333,6 +5393,7 @@ Enoch.samples={
           if(clear(x,z))pt.set(x,0,z);
           animal.hp=health[kind];animal.ready=now;
         }
+        if(kind===2&&now>=animal.ready)lay(animal,now);
         root.rotation.z=animal.recoil>now?.18*sin((animal.recoil-now)*PI/.23):0;
         const d=pt.distanceTo(p);
         root.visible=d<145;
@@ -5383,13 +5444,29 @@ Enoch.samples={
                 sound.pickup(false);
               }};
           }
-        }else if(d<best&&now>=animal.ready){
+        }else if(kind!==2&&d<best&&now>=animal.ready){
           best=d;
           closest={x:pt.x,y:head.position.y+.33,z:pt.z,label:actions[kind],harvest(){
             if(!animal.hp||now<animal.ready)return;
             animal.ready=now+60;work.collect(5+kind,1);sound.pickup(false);
           }};
         }
+      }
+      for(let i=eggs.length-1;i>=0;i--){
+        const egg=eggs[i],{mesh,born}=egg,pt=mesh.position,age=now-born;
+        // Keep five minutes of uncollected eggs without tying them to a living hen.
+        if(age>=300){mesh.removeFromParent();eggs.splice(i,1);continue}
+        pt.y=Math.max(.174,.42-4.905*age*age);
+        const d=pt.distanceTo(p);
+        mesh.visible=d<55;
+        if(d>=best||age<.23||closest?.lead)continue;
+        best=d;
+        closest={x:pt.x,y:.4,z:pt.z,label:'Pick up egg',harvest(){
+          const index=eggs.indexOf(egg);
+          if(index<0)return;
+          mesh.removeFromParent();eggs.splice(index,1);
+          work.collect(7,1);sound.pickup(false);
+        }};
       }
       return closest;
     }
@@ -5482,6 +5559,7 @@ Enoch.samples={
   const T=THREE,{PI,sin,cos,hypot}=Math;
   const kinds=['Villager','Zombie','AI person','Zombie dog'];
   const hostile=a=>a.kind==='Zombie'||a.dog;
+  const windup=.54,recovery=1.25;
   function model(kind,variant){
     if(kind==='Zombie dog')return W.hound();
     const undead=kind==='Zombie',villager=kind==='Villager';
@@ -5539,20 +5617,62 @@ Enoch.samples={
     for(const s of [-1,1]){
       const arm=W.sceneryBatch(),leg=W.sceneryBatch();
       oval(arm,shirt,0,-.109,0,.107,.224,.099);
-      arm.box(skin,0,-.372,-.019,.122,.29,.13,.13);
-      oval(arm,undead||villager?skin:leather,0,-.551,-.052,.072,.09,.071);
+      const forearm=undead?W.sceneryBatch():arm,offset=undead?.263:0;
+      forearm.box(skin,0,offset-.372,-.019,.122,.29,.13,.13);
+      oval(forearm,undead||villager?skin:leather,0,offset-.551,-.052,.072,.09,.071);
+      if(undead){
+        oval(forearm,skin,0,0,0,.077,.079,.078);
+        for(let j=-1;j<=1;j++)forearm.box(skin,.046*j,-.39,-.077,.033,.126,.047,.27,0,.19*j);
+      }
       if(!villager&&!undead&&s===1){
         arm.box(boots,0,-.532,-.11,.044,.044,.315);
         arm.box(gold,0,-.534,-.22,.215,.045,.046);
         arm.box(0xdde9f3,0,-.538,-.49,.076,.034,.516);
       }
       const hand=arm.build(body,s<0?'Left arm':'Right arm');hand.position.set(.272*s,.447,0);
+      if(undead)forearm.build(hand,s<0?'Left elbow':'Right elbow').position.y=-offset;
       leg.box(undead?0x303546:ink,0,-.339,0,.17,.69,.172);
       leg.box(boots,0,-.705,-.031,.185,.224,.271);
       if(undead)leg.box(0x68634a,0,-.44,-.091,.153,.083,.02,0,0,s*.33);
       const foot=leg.build(root,s<0?'Left leg':'Right leg');foot.position.set(.111*s,.82,0);
     }
     return root;
+  }
+
+  function zombiePose(a,swing,now){
+    const {root,body,side}=a;
+    // Hold the raised arm briefly before bringing the hand forward on the hit frame.
+    const t=a.warn?windup-a.warn:windup+recovery-a.attack;
+    const ease=T.MathUtils.smoothstep;
+    const load=ease(t,0,.29)*(1-ease(t,.34,windup));
+    const strike=ease(t,.34,windup)*(1-ease(t,windup,windup+.28));
+    const follow=ease(t,windup,windup+.17)*(1-ease(t,windup+.17,windup+.62));
+    const lunge=strike+.68*follow;
+    const plant=ease(t,.19,windup)*(1-ease(t,windup+.18,windup+.68));
+    body.position.set(side*(.045*load-.04*lunge),
+      .82+.013*sin(now*2.67+a.phase)+.047*Math.abs(swing)-.076*plant,
+      .045*load-.164*lunge);
+    body.rotation.set(-.23+.37*load-.35*lunge+a.flash*1.6,
+      side*(-.56*load+.47*strike+.59*follow),side*(.11*load-.14*lunge));
+    const face=body.children[1];
+    face.rotation.set(-.76*body.rotation.x-.17*follow,-.83*body.rotation.y,
+      .17+.054*sin(now*2+a.phase)-body.rotation.z);
+    for(let i=0;i<2;i++){
+      const sign=i?1:-1,lead=sign===side,phase=sign*swing;
+      const leg=root.children[i+1],arm=body.children[i+2];
+      leg.position.z=-.134*plant;
+      leg.position.y=.82-.046*plant+(lead?.08*sin(plant*PI):0);
+      leg.rotation.x=phase+sign*side*.35*plant;
+      const reach=1.32+.13*sin(now*4+a.phase)-phase*.24;
+      if(lead){
+        arm.rotation.set(reach+1.32*load+.63*strike-.26*follow,
+          sign*(-.25*load+.12*strike+.66*follow),sign*(.08+.31*load-.2*follow),'YXZ');
+        arm.children[0].rotation.x=.29+.74*load-.24*strike+.13*follow;
+      }else{
+        arm.rotation.set(reach+.26*load-.86*lunge,0,sign*(.09+.42*lunge));
+        arm.children[0].rotation.x=.29+.41*lunge;
+      }
+    }
   }
 
   W.people=function(scene,vitals,sound,caves,farm,solid){
@@ -5566,7 +5686,7 @@ Enoch.samples={
       root.position.set(x,y,z);root.rotation.y=random()*2*PI;
       root.userData.wild=wild;scene.add(root);
       actors.push({root,body,kind,wild,dog,feast:0,pt:root.position,home:root.position.clone(),angle:root.rotation.y,
-        hp:dog?20:30,next:0,attack:0,warn:0,flash:0,phase:random()*6,travel:0});
+        hp:dog?20:30,next:0,attack:0,warn:0,side:-1,flash:0,phase:random()*6,travel:0});
     }
     function free(x,y,z,r){
       return y>=0&&!solid(x,y+.55,z,r,true);
@@ -5671,10 +5791,10 @@ Enoch.samples={
                 const block=guard&&(p.x-pt.x)*sin(yaw)+(p.z-pt.z)*cos(yaw)>0&&vitals.block();
                 vitals.hit(block?1:8);sound.chop(2);
               }
-              a.attack=1.25;
+              a.attack=recovery;
             }
           }else if(range>1.23){move=true;speed=1.63}
-          else if(!a.attack)a.warn=.54;
+          else if(!a.attack){a.side*=-1;a.warn=windup}
         }else if(range>1.73){move=true;speed=3.25}
         else if(!a.attack&&clearPath(pt,target)){hit(threat,10);a.attack=.76}
       }else{
@@ -5694,16 +5814,16 @@ Enoch.samples={
       }
       if(a.dog)return W.animateHound(a,move,now);
       const swing=move?.47*sin(a.travel*5.25):0;
-      const reach=zombie?-1.22-.14*sin(4*now+a.phase)-(a.warn?.72:0):0;
+      if(zombie)return zombiePose(a,swing,now);
       body.position.y=.82+.013*sin(now*2.67+a.phase)+.047*Math.abs(swing);
-      body.rotation.x=(zombie?-.23:-.045)+a.flash*1.6;
-      body.children[1].rotation.z=zombie?.23+.054*sin(now*2+a.phase):.036*sin(now+a.phase);
+      body.rotation.x=-.045+a.flash*1.6;
+      body.children[1].rotation.z=.036*sin(now+a.phase);
       for(let i=0;i<2;i++){
         const phase=i?swing:-swing;
         root.children[i+1].rotation.x=phase;
-        body.children[i+2].rotation.x=reach-phase*(zombie?.24:1);
+        body.children[i+2].rotation.x=-phase;
       }
-      if(!villager&&!zombie&&a.attack>.35)body.children[3].rotation.x=-2.1*(a.attack-.35);
+      if(!villager&&a.attack>.35)body.children[3].rotation.x=-2.1*(a.attack-.35);
     }
     function update(p,yaw,now,dt,guard){
       const night=W.night(now),outside=!caves.inside&&!W.pass.inside;
@@ -7682,6 +7802,12 @@ Enoch.samples={
     return firstPerson;
   }
   const death=document.getElementById('death'),respawn=document.getElementById('respawn');
+  const damageEdge=document.getElementById('damageEdge');
+  let previousHit=0;
+  function showHit(strength){
+    if(previousHit===strength)return;
+    damageEdge.style.opacity=strength;previousHit=strength;
+  }
   let fallen=null,tumble=0;
   const target=new T.Vector3(),offset=new T.Vector3();
   death.oncancel=e=>e.preventDefault();
@@ -7702,6 +7828,7 @@ Enoch.samples={
     death.showModal();
   }
   function showFall(dt){
+    showHit(Math.max(0,previousHit-dt*2));
     if(!hotbar.hidden)hotbar.hidden=true;
     fallen.update(dt);
     p.copy(fallen.center);
@@ -7891,6 +8018,7 @@ Enoch.samples={
     }
     delve.update(p,yaw,now,dt,guard);
     people.update(p,yaw,now,dt,guard);
+    showHit(vitals.dead?1:vitals.reaction.amount);
     const first=follow(dt);
     const livestock=!indoor&&farm.update(p,now,dt,inventory.equipped);
     const dropped=drops.update(p,dt,now);

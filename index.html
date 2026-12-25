@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Enoch World</title>
-<link rel="stylesheet" href="src/game.css?v=c5854f5">
+<link rel="stylesheet" href="src/game.css?v=044a2d3">
 </head>
 <body class="starting">
 <canvas id="world" aria-label="Open grassland surrounded by climbable mountains"></canvas>
@@ -18,6 +18,7 @@
   <path id="hotspot" d="m4 4h1v1h-1z" display="none" fill="#333"/>
 </svg>
 </div>
+<div id="damageEdge" aria-hidden="true"></div>
 <main id="start" aria-labelledby="gameTitle">
   <section>
     <h1 id="gameTitle">Enoch <em>World</em></h1>
@@ -199,7 +200,7 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
     <h2>Animals, sleeping and cooking</h2>
     <p>Craft a hoe at a workbench. Swing it at low tree branches to gather leaves. Craft a <b>leaf lead</b> with 3 leaves. Hold it and press <b>E</b> or tap Lead near a sheep, cow or hen. Press E nearby again to release it. Putting the lead away also lets go.</p>
     <p>Jump over fences to get in and out of an animal pen. Animals stay behind the fence. Use <b>E</b> or tap a door to open or close it.</p>
-    <p>Interact with a sheep for wool, a cow for milk or a hen for an egg. Each animal gives more after a minute. Go to <b>Backpack → Craft</b> on level grass to build a bed with 3 wood and 2 wool. Sleep at night to wake up at 7 AM with full stamina.</p>
+    <p>Interact with a sheep for wool or a cow for milk. Chickens lay eggs on the ground every minute. Pick them up before they disappear after five minutes. Go to <b>Backpack → Craft</b> on level grass to build a bed with 3 wood and 2 wool. Sleep at night to wake up at 7 AM with full stamina.</p>
     <p>Build a stove with <b>8 stone and 1 wood</b>. Loose rocks and mined stone both count. Interact with the stove, choose a recipe, then interact again after 5 seconds to eat. Each meal burns 1 coal in Survival, or 1 wood if you have no coal.</p>
     <p>Face an animal up close and swing a rock, axe or sword to hunt. Cows give steak and leather, sheep give wool and lamb, and chickens give feathers and chicken meat. Cook the meat at the stove. Craft a <b>leather backpack</b> with two leather and wear it in the Pack slot for six extra spaces.</p>
     <h2>Throw or drop</h2>
@@ -214,7 +215,7 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
     <p>Find the red banners in the mountains. Bring a sword, move out of the red circle before the spider pounces, then strike while she recovers. Hold <b>F</b> or the shield button while facing her to block. A block costs 10 stamina. Release to attack.</p>
     <p id="bossBearing"></p>
     <h2>Stay alive</h2>
-    <p>Zombies come out at 6 PM and disappear at 6 AM. Use a rock, axe or sword to fight. Face an attack and hold <b>F</b> or the shield to block. Walls and fences keep zombies out.</p>
+    <p>Zombies come out at 6 PM and disappear at 6 AM. Watch for a raised arm before each swing. Fight with a rock, axe or sword. Face an attack and hold <b>F</b> or the shield to block. Walls and fences keep zombies out.</p>
     <p>Zombie dogs hunt sheep at night. Close the door on your sheep pen or fight the dogs off before they eat your flock.</p>
     <p>Eat to refill hunger. Apples and unpicked lion’s mane turn moldy after 15 minutes. At most two rotten apples hang from each tree. A moldy human who eats lion’s mane has a 10% chance to become a lion until respawn. Look for shaggy white <b>lion’s mane</b> on tree trunks. Each one restores 20 health, 20 hunger and 20 stamina. Walking restores 1 stamina every second. Standing still on land restores 3 every 1.5 seconds. At zero stamina, recovery starts after 2 seconds. Swimming costs 5 stamina per second. Treading water costs 2.5. Once your stamina runs out, drowning costs 25 HP each second. Swim to wash off apple mold or moldy wings.</p>
     <h2>Chicken of the woods</h2>
@@ -275,5 +276,5 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
 
 
 
-<script src="src/game.js?v=c5854f5"></script>
+<script src="src/game.js?v=044a2d3"></script>
 </body></html>

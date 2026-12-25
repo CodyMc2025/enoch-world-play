@@ -163,6 +163,9 @@ body:not(.touch) #controls .gestures{display:none}
 :is(#slots,#quickSlots,#hotbar,#catalog) i.shelf::before{left:4px;top:-9px;transform:rotate(19deg) scale(.85)}
 :is(#slots,#quickSlots,#hotbar,#catalog) i.shelf::after{left:-3px;top:8px;transform:rotate(9deg) scale(.84)}
 
+#damageEdge{position:fixed;inset:0;pointer-events:none;opacity:0;
+  background:radial-gradient(ellipse,transparent 52%,#bc2029a6 101%)}
+@media(prefers-reduced-motion:reduce){#damageEdge{background:radial-gradient(ellipse,transparent 70%,#bc20296b)}}
 body.drowning::after{
   content:"";position:fixed;inset:0;pointer-events:none;
   background:radial-gradient(ellipse,transparent 44%,#870d18a8 100%);
@@ -188,7 +191,10 @@ body.drowning::after{
 #respawn:hover,#respawn:focus-visible{background:#ffe9ad;outline:2px solid white;outline-offset:3px}
 #respawn:active{transform:scale(.96)}
 @media(max-height:480px){#death{margin-top:4dvh}}
-@media(prefers-reduced-motion:reduce){body.drowning::after{animation:none}}
+@media(prefers-reduced-motion:reduce){#damageEdge{position:fixed;inset:0;pointer-events:none;opacity:0;
+  background:radial-gradient(ellipse,transparent 52%,#bc2029a6 101%)}
+@media(prefers-reduced-motion:reduce){#damageEdge{background:radial-gradient(ellipse,transparent 70%,#bc20296b)}}
+body.drowning::after{animation:none}}
 
 :is(#slots,#quickSlots,#hotbar,#catalog) i.golden-cap{width:33px;height:36px;transform:rotate(9deg);background:none}
 :is(#slots,#quickSlots,#hotbar,#catalog) i.golden-cap::before{
