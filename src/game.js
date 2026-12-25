@@ -5070,7 +5070,7 @@ Enoch.samples={
         // Vary the contact sound without drawing from the world's seed.
         walkIndex=(walkIndex+1+Math.floor(Math.random()*4))%5;
         play((hardGround?'concrete':'grass')+walkIndex,small?.05:.0575,pitch*.92);
-      }else play((wet?'wet':'step')+side,sprint?(small?.10:.22):(small?.05:.0575),pitch);
+      }else play((wet?'wet':'step')+side,sprint?(small?.05:.11):(small?.05:.0575),pitch);
     }
     return {
       setVolume(value){volume=value;sync()},
