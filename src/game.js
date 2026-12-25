@@ -2356,9 +2356,9 @@
 
 ;
 (function(W){
-  W.mouse=function(canvas,look,settings,useItem,quickMove){
+  W.mouse=function(canvas,look,settings,useItem,quickMove,throwApple){
     const controls=settings.controls;
-    let dragging=false,clickDistance=Infinity;
+    let dragging=false,clickDistance=Infinity,rightTap=null;
     const mask=button=>[1,4,2][button];
     const arrow=document.getElementById('cursor');
     const menus=document.querySelectorAll('button[aria-haspopup=dialog],#hotbar button,#buildBar button,#fly');
@@ -2379,7 +2379,7 @@
       }
     }
     function free(){
-      dragging=false;clickDistance=Infinity;
+      dragging=false;clickDistance=Infinity;rightTap=null;
       mode='free';
       pointing=false;
       buttons=0;
@@ -2406,6 +2406,10 @@
           button.click();
           return;
         }
+      }
+      if(e.button===2&&controls.rightThrow&&!settings.browsing){
+        const overMenu=pointing&&Array.from(menus).some(b=>b.classList.contains('hovered')&&b.offsetWidth);
+        if(!overMenu)rightTap={start:e.timeStamp,travel:0};
       }
       if(e.button===0)clickDistance=0;
       if(e.button!==controls.lock&&e.button!==controls.drag)return;
@@ -2434,6 +2438,13 @@
       try{canvas.requestPointerLock()?.catch(fallback)}catch{fallback()}
     });
     function buttonChange(e){
+      // Resolve a tap on release, leaving hold-to-look and wheel zoom immediate.
+      if(rightTap&&e.button!==2)rightTap=null;
+      if(e.type==='mouseup'&&e.button===2&&rightTap){
+        const {start,travel}=rightTap;
+        rightTap=null;
+        if(e.target===canvas&&travel<6&&e.timeStamp-start<280)throwApple();
+      }
       // A second mouse button fires mousedown without another pointerdown.
       if(e.type==='mousedown'&&e.button===0&&(e.buttons&2)&&e.target===canvas)clickDistance=0;
       if(e.type==='mouseup'&&e.button===0){
@@ -2453,6 +2464,7 @@
         position(0,0);
       }
     }
+    addEventListener('wheel',()=>{rightTap=null},{passive:true});
     addEventListener('mousedown',buttonChange,true);
     addEventListener('mouseup',buttonChange,true);
     document.addEventListener('pointerlockerror',fallback);
@@ -2465,6 +2477,7 @@
     document.addEventListener('mousemove',e=>{
       if(settings.paused||(!e.movementX&&!e.movementY))return;
       if(e.buttons&1)clickDistance+=Math.hypot(e.movementX,e.movementY);
+      if(rightTap&&(e.buttons&2))rightTap.travel+=Math.hypot(e.movementX,e.movementY);
       const loose=dragging&&(e.buttons&mask(controls.drag));
       if(mode==='free'){
         if(loose)look(e.movementX,e.movementY);
@@ -2502,7 +2515,7 @@
       ['forward','Forward','KeyW'],['back','Backward','KeyS'],
       ['left','Move left','KeyA'],['right','Move right','KeyD'],
       ['sprint','Sprint','Shift'],['block','Block','KeyF'],['jump','Jump','Space'],
-      ['build','Build structures','KeyB'],['throw','Throw apple','KeyT'],['drop','Drop item','Backspace'],
+      ['build','Build structures','KeyB'],['throw','Throw apple','MouseRight'],['drop','Drop item','Backspace'],
       ['pick','Interact','KeyE'],['inventory','Inventory','Backquote'],['settings','Settings','KeyP'],
       ['closer','Zoom in','KeyI'],['farther','Zoom out','KeyO'],['reset','Reset camera distance','Digit0'],
       ['turnLeft','Turn left','ArrowLeft'],['turnRight','Turn right','ArrowRight'],
@@ -2516,7 +2529,7 @@
       ['Hold left','Hold middle','Hold right'].forEach((text,i)=>select.add(new Option(text,i)));
     }
     const buttons={},mapping=new Map();
-    const symbols={Minus:'−',BracketLeft:'[',BracketRight:']',Slash:'/',Period:'.',Comma:',',Backquote:'`',
+    const symbols={MouseRight:'Right-click',Minus:'−',BracketLeft:'[',BracketRight:']',Slash:'/',Period:'.',Comma:',',Backquote:'`',
       ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→'};
     const label=code=>symbols[code]||code.replace(/^(Key|Digit)/,'');
     const normalize=code=>code?.startsWith('Shift')?'Shift':code;
@@ -2528,13 +2541,13 @@
       // Preserve custom controls from older saves, excluding the reserved key.
       for(const [id] of fields){
         const code=data?.keys?.[id];
-        if(typeof code==='string'&&!used.has(code)){
+        if(typeof code==='string'&&!used.has(code)&&(id==='throw'||code!=='MouseRight')){
           keys[id]=code;
           used.add(code);
         }else keys[id]=null;
       }
       for(const [id] of fields)if(!keys[id]){
-        keys[id]=[defaults[id],...Object.values(defaults)].find(code=>!used.has(code));
+        keys[id]=[defaults[id],'KeyT',...Object.values(defaults)].find(code=>!used.has(code)&&(id==='throw'||code!=='MouseRight'));
         used.add(keys[id]);
       }
       drag.value=data?.drag??0;
@@ -2546,7 +2559,9 @@
     if(saved?.keys?.inventory==='KeyI'&&!saved.version&&!Object.values(saved.keys).includes('Backquote')){
       saved.keys.inventory='Backquote';
     }
-    if(saved?.keys&&saved.version!==3){
+    const version=saved?.version??0;
+    if(saved?.keys?.throw==='KeyT'&&version<4)saved.keys.throw='MouseRight';
+    if(saved?.keys&&version<3){
       const keys=saved.keys;
       if(['Equal','BracketRight'].includes(keys.closer)&&!Object.values(keys).includes('KeyI'))keys.closer='KeyI';
       if(keys.farther==='Minus'&&!Object.values(keys).includes('KeyO'))keys.farther='KeyO';
@@ -2565,7 +2580,7 @@
       byId('pick').querySelector('kbd').textContent=label(keys.pick);
     }
     function save(){
-      try{localStorage.setItem(storage,JSON.stringify({version:3,keys,drag:drag.value,lock:lock.value,wheel:wheel.value,touch:touch.value}))}catch{}
+      try{localStorage.setItem(storage,JSON.stringify({version:4,keys,drag:drag.value,lock:lock.value,wheel:wheel.value,touch:touch.value}))}catch{}
       display();
     }
     let previous=[drag.value,lock.value];
@@ -2598,6 +2613,10 @@
         button.textContent='Press a key';
         button.focus();
       };
+      if(id==='throw'){
+        button.title='Press a key to change it or right-click here to restore Right-click';
+        button.oncontextmenu=e=>{e.preventDefault();pending=null;keys.throw='MouseRight';save()};
+      }
       button.onblur=cancel;
     }
     addEventListener('keydown',e=>{
@@ -2608,7 +2627,11 @@
       if(code==='Escape'||code==='Tab'||code==='Equal'||code==='KeyN'||e.key==='!'){cancel();return}
       if(!code||e.repeat||e.ctrlKey||e.altKey||e.metaKey||code==='Unidentified')return;
       const other=mapping.get(code);
-      if(other)keys[other]=keys[pending];
+      if(other){
+        // Keep mouse taps exclusive to throwing when swapping keyboard controls.
+        keys[other]=keys[pending]==='MouseRight'?
+          ['KeyT',...Object.values(defaults)].find(key=>!mapping.has(key)):keys[pending];
+      }
       keys[pending]=code;
       pending=null;
       save();
@@ -2623,6 +2646,7 @@
         return mapping.get(normalize(e.code));
       },cancel,
       reset(){cancel();load();previous=[drag.value,lock.value];save()},
+      get rightThrow(){return keys.throw==='MouseRight'},
       get drag(){return Number(drag.value)},get lock(){return Number(lock.value)},
       get wheel(){return Number(wheel.value)},get walkLeft(){return touch.value==='left'}
     };
@@ -7573,7 +7597,9 @@ Enoch.samples={
       if(hits&&hits<10)work.message('Tree  ·  '+hits+' / 10');
     });
   }
-  const mouse=W.mouse(canvas,(dx,dy)=>look(dx,dy,settings.sensitivity),settings,useItem,inventory.quickMove);
+  const mouse=W.mouse(canvas,(dx,dy)=>look(dx,dy,settings.sensitivity),settings,useItem,inventory.quickMove,()=>{
+    if(!builder.active&&!fallen&&!settings.browsing)inventory.drop(true);
+  });
   // Listen on the window so the scroll wheel still works during pointer lock.
   addEventListener('wheel',e=>{
     if(settings.paused||fallen||e.target.closest?.("#inventory"))return;
