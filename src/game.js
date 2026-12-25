@@ -1850,7 +1850,8 @@
       for(const swatch of stained)swatch.clean.copy(swatch.material.color);
       lastMold=-1;
     }
-    return {root,update,fall,reset,customize};
+    return {root,update,fall,reset,customize,
+      get leadGrip(){return vitals.small||vitals.winged?null:tool.visible?eyeGear:gear}};
   }
   W.hiker=hiker;
 })(Enoch);
@@ -2813,6 +2814,76 @@
 
 ;
 (function(W){
+  // Every grab makes a new object so bites, drops and item age stay independent.
+  W.catalog=function(panel,work,showIcon,give){
+    let tier=0;
+    const status=document.createElement('output');
+    status.setAttribute('aria-live','polite');
+    function draw(){
+      panel.replaceChildren(status);
+      status.textContent='Choose an item to take it';
+      let grid;
+      function section(label){
+        const h=document.createElement('h2');
+        h.textContent=label;panel.append(h);
+        grid=document.createElement('div');grid.className='itemGrid';panel.append(grid);
+      }
+      function entry(id,name,make,material){
+        const button=document.createElement('button'),icon=document.createElement('span');
+        button.id='get-'+id;button.setAttribute('aria-label','Take '+name);
+        showIcon(icon,make(W.uniforms.seconds.value));
+        const caption=document.createElement('small');caption.textContent=name;
+        button.append(icon,caption);grid.append(button);
+        button.onclick=()=>{
+          if(W.mode!=='god'||panel.hidden)return;
+          if(material!==undefined){
+            work.collect(material,10);
+            status.textContent=W.materials[material]+'  ·  '+work.supplies(material)+' held';
+          }else{
+            const index=give(make(W.uniforms.seconds.value));
+            status.textContent=index<0?'Backpack full':name+(index<5?'  ·  Hotbar '+(index+1):'  ·  Backpack '+(index-4));
+          }
+        };
+      }
+      section('Tools and armour');
+      const tiers=document.createElement('div');tiers.className='tierPicker';
+      grid.before(tiers);
+      const gear=()=>{
+        grid.replaceChildren();
+        for(const button of tiers.children)button.setAttribute('aria-pressed',String(button.value===String(tier)));
+        for(const type of [...W.tools,...W.armourTypes]){
+          const kind=W.armourTypes.includes(type)?'armour':'tool';
+          entry(type,W.toolName({type,tier}),()=>({kind,type,tier}));
+        }
+      };
+      W.materials.slice(0,4).forEach((name,i)=>{
+        const button=document.createElement('button');button.textContent=name;button.value=i;
+        button.onclick=()=>{tier=i;grid=tiers.nextElementSibling;gear()};
+        tiers.append(button);
+      });
+      gear();
+      section('Essentials');
+      entry('lead','Leaf lead',()=>({kind:'tool',type:'lead',tier:13}));
+      entry('rock','Rock',()=>({kind:'rock'}));
+      entry('watch','Pocket watch',()=>({kind:'tool',type:'watch',tier:0}));
+      entry('backpack','Leather backpack',()=>({kind:'accessory',type:'backpack',tier:9}));
+      section('Food');
+      entry('apple','Apple',t=>({size:1.18,bites:4,storedAt:t,rotsAt:t+900}));
+      entry('mane',"Lion’s mane",()=>({kind:'mane',bites:1}));
+      entry('golden','Golden mushroom',()=>({kind:'golden',bites:1}));
+      entry('woods','Chicken of the woods',t=>({kind:'woods',bites:2,rotsAt:t+300}));
+      entry('rot','Rotten apple',t=>({size:1.32,bites:5,groundFruit:true,storedAt:t,rotsAt:t}));
+      entry('mold-mane','Moldy lion’s mane',()=>({kind:'mane',bites:1,moldy:true}));
+      entry('mold-woods','Moldy chicken of the woods',t=>({kind:'woods',bites:2,rotsAt:t}));
+      section('Materials · 10 at a time');
+      W.materials.forEach((name,i)=>entry('material-'+i,name,()=>({type:name.toLowerCase(),tier:i}),i));
+    }
+    return draw;
+  };
+})(Enoch);
+
+;
+(function(W){
   W.inventory=function(settings,orchard,eating,woods,rocks,elves,vitals,sound,work,delve,garden,release){
     const byId=id=>document.getElementById(id);
     const pick=byId('pick'),badge=byId('bagCount'),slots=byId('slots');
@@ -2859,11 +2930,17 @@
       pick.style.top=THREE.MathUtils.clamp(y-(equipped?104:16),equipped?130:58,innerHeight-104)+'px';
     }
     const toggle=byId('craftToggle'),panel=byId('craft');
-    function craft(on,stove=false){
+    const itemToggle=byId('itemToggle'),catalog=byId('catalog');
+    function craft(on,stove=false,itemsOpen=false){
+      const god=W.mode==='god';
+      itemToggle.hidden=!god;
+      catalog.hidden=!god||!itemsOpen;
+      itemToggle.textContent=catalog.hidden?'Items':'Backpack';
       panel.hidden=!on;
-      byId('inventory').classList.toggle('crafting',on);
+      byId('inventory').classList.toggle('crafting',on||!catalog.hidden);
       toggle.textContent=on?'Backpack':'Craft';
-      byId('inventoryTitle').textContent=on?'Crafting':'Backpack';
+      byId('inventoryTitle').textContent=on?'Crafting':!catalog.hidden?'Items':'Backpack';
+      if(!catalog.hidden)drawCatalog();
       if(on)work.render(stove);
       byId('inventory').scrollTop=0;
     }
@@ -2917,7 +2994,15 @@
         (i<7?accessories:armour).append(button);
       });
     }
+    let drawCatalog;
     if(work){
+      drawCatalog=W.catalog(catalog,work,showIcon,item=>{
+        const i=items.indexOf(null);
+        if(i<0||W.mode!=='god')return -1;
+        items[i]=item;selected=i;render();sound.pickup(item.kind==='rock');
+        return i;
+      });
+      itemToggle.onclick=()=>craft(false,false,catalog.hidden);
       toggle.onclick=()=>craft(panel.hidden);
       work.connect({slot,tool,refresh:render,
         countRocks:()=>items.filter(item=>item?.kind==='rock').length,
@@ -2954,6 +3039,7 @@
     }
     function take(){
       if(settings.paused)return;
+      if(local?.lead&&equipped!==local.lead)return;
       if(local&&!local.recover){
         if(local.harvest){local.harvest()}
         else if(local.label==='Workbench'||local.stove){
@@ -2985,7 +3071,7 @@
       hold.textContent=['accessory','armour'].includes(items[selected]?.kind)?'Wear':equipped&&equipped===items[selected]?'Put away':'Hold';
     }
     function drop(thrown=false){
-      if(settings.paused||vitals?.dead||settings.browsing&&!panel.hidden)return;
+      if(settings.paused||vitals?.dead||settings.browsing&&(!panel.hidden||!catalog.hidden))return;
       const i=settings.browsing?selected:items.indexOf(equipped);
       const item=items[i];
       if(!item||thrown&&item.kind||!release?.(item,thrown))return;
@@ -3016,7 +3102,11 @@
       }
       const indoor=delve?.inside;
       const bench=work?.update(p,time,away||indoor);
-      local=away?null:(items.includes(null)&&dropped)||delve?.near(p)||(!indoor&&garden?.near(p))||bench||livestock||dropped;
+      const door=!indoor&&work?.structures?.near(p);
+      // Aim at a door to let a follower through. Turn back to release the animal.
+      const facingDoor=door&&camera&&(p.x-door.x)*Math.sin(camera.rotation.y)+(p.z-door.z)*Math.cos(camera.rotation.y)>.15;
+      const leading=livestock?.lead&&!facingDoor?livestock:null;
+      local=away?null:leading||door||(items.includes(null)&&dropped)||delve?.near(p)||(!indoor&&garden?.near(p))||bench||livestock||dropped;
       const nearby=!indoor&&orchard.update(p,time);
       const rock=!indoor&&rocks?.update(p,time);
       atCounter=!indoor&&!!vitals?.fungus&&elves.nearby(p);
@@ -3056,6 +3146,9 @@
       slot.title=name;
       slot.replaceChildren();
       if(!item)return;
+      showIcon(slot,item);
+    }
+    function showIcon(slot,item){
       if(item.type){slot.innerHTML=W.toolIcon(item);return}
       const icon=document.createElement('i');
       if(item.kind)icon.className={rock:'rock',woods:'shelf',golden:'golden-cap',mane:'mane'}[item.kind];
@@ -3108,7 +3201,7 @@
     }
     function useSlot(i){
       if(settings.paused||vitals?.dead||!hotbar[i])return;
-      if(settings.browsing){if(!work||panel.hidden)move(i)}
+      if(settings.browsing){if(!work||panel.hidden&&catalog.hidden)move(i)}
       else if(items[i])equip(i);
     }
     hotbar.forEach((slot,i)=>{
@@ -4096,6 +4189,22 @@
     const bark=new T.MeshLambertMaterial({color:0x704126}),grain=new T.MeshLambertMaterial({color:0xe4a75c});
     const impact=new T.Vector3();
     let last=-Infinity;
+    // Reach under the lower boughs of either an apple tree or a spruce.
+    function gather(p,yaw,time,tier){
+      if(p.y<-.1||p.y>W.treeHeight)return 0;
+      let target,best=3.35;
+      visit(p.x,p.z,best,(t,dx,dz)=>{
+        const d=Math.hypot(dx,dz);
+        if(d>best||(-dx*Math.sin(yaw)-dz*Math.cos(yaw))<.32*d)return;
+        best=d;target=t;
+      });
+      if(!target)return 0;
+      const reach=Math.max(.28,best-1.45);
+      impact.set(p.x-reach*Math.sin(yaw),Math.min(p.y+2.12,W.treeHeight),p.z-reach*Math.cos(yaw));
+      last=time;
+      chips.material.color.setHex(0x82bb42);
+      return tier+1;
+    }
     function chop(p,yaw,time,power=1){
       if(p.y<-.1||p.y>1.25)return;
       let target,best=1.65**2;
@@ -4112,6 +4221,7 @@
       if(!moving.has(t))t.mesh.getMatrixAt(t.slot,original);
       moving.set(t,{axis,original,time});
       last=time;
+      chips.material.color.setHex(0xf1b66d);
       impact.set(p.x+dx+axis.z*t.radius,1.13,p.z+dz-axis.x*t.radius);
       t.hits=Math.min(10,(t.hits||0)+power);
       if(t.hits<10)return t.hits;
@@ -4160,7 +4270,7 @@
         mesh.instanceMatrix.needsUpdate=true;
       }
     }
-    return {blocked,planeHit,chop,update,register,retire};
+    return {blocked,planeHit,chop,gather,update,register,retire};
   };
 })(Enoch);
 
@@ -4397,6 +4507,36 @@ Enoch.samples={
   }
   W.farm=function(scene,forest,work,caves,sound){
     const herd=[],rng=W.random(Math.floor(W.worldRoll()*4294967296));
+    let follower=null,heldLead=null;
+    const rope=new T.InstancedMesh(new T.CylinderGeometry(.024,.024,1,6),new T.MeshLambertMaterial({color:0xc6d377}),12);
+    rope.name='Animal lead';rope.frustumCulled=false;rope.visible=false;scene.add(rope);
+    const start=new T.Vector3(),end=new T.Vector3(),a=new T.Vector3(),b=new T.Vector3(),direction=new T.Vector3();
+    const up=new T.Vector3(0,1,0),link=new T.Object3D();
+    function release(){
+      if(follower){
+        follower.x=follower.root.position.x;follower.z=follower.root.position.z;
+        follower.next=0;
+      }
+      follower=heldLead=null;rope.visible=false;
+    }
+    function drawLead(gear,p){
+      if(!follower)return;
+      if(gear)gear.getWorldPosition(start);
+      else {start.copy(p);start.y+=.8}
+      const {root,head}=follower;
+      end.copy(head.position);end.z*=.8;root.localToWorld(end);
+      const slack=Math.max(.025,.37-.085*start.distanceTo(end));
+      a.copy(start);
+      for(let i=0;i<rope.count;i++){
+        const t=(i+1)/rope.count;
+        b.lerpVectors(start,end,t);b.y-=4*t*(1-t)*slack;
+        direction.subVectors(b,a);
+        link.position.lerpVectors(a,b,.5);link.scale.y=direction.length()+.009;
+        link.quaternion.setFromUnitVectors(up,direction.normalize());link.updateMatrix();
+        rope.setMatrixAt(i,link.matrix);a.copy(b);
+      }
+      rope.visible=true;rope.instanceMatrix.needsUpdate=true;
+    }
     const models=species.map((_,i)=>model(i));
     const clear=(x,z)=>W.ground(x,z)===0&&!forest.blocked(x,0,z,1.5)&&
       !work.blocked(x,.4,z,1.15)&&!caves.blocked(x,.45,z,1.3,false);
@@ -4436,13 +4576,16 @@ Enoch.samples={
         target.recoil=now+.23;
         work.message(species[kind]+'  ·  '+target.hp+' HP');
       }else{
+        if(target===follower)release();
         root.visible=false;target.respawn=now+180;
         work.harvest(kind);
       }
       return true;
     }
-    function update(p,now,dt){
-      let closest=null,best=2.45;
+    function update(p,now,dt,held){
+      const lead=held?.type==='lead'?held:null;
+      if(follower&&(lead!==heldLead||follower.root.position.distanceTo(p)>10))release();
+      let closest=null,best=lead?2.85:2.45;
       for(const animal of herd){
         const {root,head,left,right,x,z,kind}=animal,pt=root.position;
         if(!animal.hp){
@@ -4454,25 +4597,52 @@ Enoch.samples={
         const d=pt.distanceTo(p);
         root.visible=d<145;
         if(!root.visible)continue;
-        if(now>=animal.next){
+        const led=animal===follower;
+        if(led)animal.turn=Math.atan2(pt.x-p.x,pt.z-p.z);
+        else if(now>=animal.next){
           animal.next=now+2+rng()*4;
           animal.walk=rng()>.41;
           animal.turn=hypot(pt.x-x,pt.z-z)>5?Math.atan2(pt.x-x,pt.z-z):rng()*2*PI;
         }
-        const moving=animal.walk&&d>2.65&&d<78;
+        let moving=led?d>1.46:animal.walk&&d>2.65&&d<78;
         if(moving){
           const diff=animal.turn-root.rotation.y;
-          root.rotation.y+=Math.atan2(sin(diff),cos(diff))*Math.min(1,dt*2.6);
-          const travel=dt*(kind===2?.59:.83);
-          const nx=pt.x-travel*sin(root.rotation.y),nz=pt.z-travel*cos(root.rotation.y);
-          if(clear(nx,nz)&&hypot(nx-W.spawn.x,nz-W.spawn.z)>15){
-            pt.set(nx,0,nz);animal.stride+=travel*(kind===2?13:6);
-          }else{animal.turn+=PI;animal.walk=false}
+          root.rotation.y+=Math.atan2(sin(diff),cos(diff))*Math.min(1,dt*(led?10:2.6));
+          const travel=led?Math.min(dt*9,Math.max(0,hypot(pt.x-p.x,pt.z-p.z)-1.46)):dt*(kind===2?.59:.83);
+          const angle=led?animal.turn:root.rotation.y;
+          // Substeps keep even sprinting animals on the correct side of a fence.
+          const radius=[.41,.51,.24][kind];
+          const walkable=(x,z)=>W.ground(x,z)===0&&!forest.blocked(x,0,z,radius)&&
+            !work.blocked(x,.4,z,radius)&&!caves.blocked(x,.45,z,radius,false);
+          let moved=0;
+          for(let left=travel;left>0;left-=.12){
+            const ds=Math.min(.12,left);
+            const nx=pt.x-ds*sin(angle),nz=pt.z-ds*cos(angle);
+            if(!walkable(nx,nz)){
+              if(walkable(nx,pt.z))pt.x=nx;
+              else if(walkable(pt.x,nz))pt.z=nz;
+              else break;
+            }else pt.set(nx,0,nz);
+            moved+=ds;
+          }
+          moving=moved>.0001;
+          animal.stride+=moved*(kind===2?13:6);
+          if(!moving&&!led){animal.turn+=PI;animal.walk=false}
         }
         const beat=now*(kind===2?4:1.7)+animal.phase;
         head.rotation.x=moving?.08*sin(animal.stride):-.13-.68*Math.max(0,sin(beat));
         left.rotation.x=moving?.34*sin(animal.stride):0;right.rotation.x=-left.rotation.x;
-        if(d<best&&now>=animal.ready){
+        if(lead){
+          if(d<best&&(!follower||led)){
+            best=d;
+            closest={x:pt.x,y:head.position.y+.33,z:pt.z,lead,
+              label:(led?'Unlead ':'Lead ')+species[kind].toLowerCase(),harvest(){
+                if(led)release();
+                else if(!follower&&animal.hp){follower=animal;heldLead=lead}
+                sound.pickup(false);
+              }};
+          }
+        }else if(d<best&&now>=animal.ready){
           best=d;
           closest={x:pt.x,y:head.position.y+.33,z:pt.z,label:actions[kind],harvest(){
             if(now<animal.ready)return;
@@ -4482,17 +4652,21 @@ Enoch.samples={
       }
       return closest;
     }
-    return {update,strike};
+    return {update,strike,release,drawLead,get leading(){return !!follower}};
   };
 })(Enoch);
 
 ;
 (function(W){
-  const T=THREE,materials=['Wood','Stone','Iron','Diamond','Core','Wool','Milk','Egg','Steak','Leather','Lamb','Feathers','Chicken'];
-  const tones=['#dfa264','#98abbc','#e6e8ee','#59eedd','#ffe6aa','#fff8db','#c8edff','#ffdc8f','#e46e61','#c7854b','#eb9778','#d5e8ff','#ffc29a'];
+  const T=THREE,materials=['Wood','Stone','Iron','Diamond','Core','Wool','Milk','Egg','Steak','Leather','Lamb','Feathers','Chicken','Leaves'];
+  const tones=['#dfa264','#98abbc','#e6e8ee','#59eedd','#ffe6aa','#fff8db','#c8edff','#ffdc8f','#e46e61','#c7854b','#eb9778','#d5e8ff','#ffc29a','#94ce61'];
   W.armourTypes=['helmet','chestplate','leggings','boots'];
   W.armourColours=tones;
   const pictures={
+    leaves:'M5 26Q-1 8 27 4Q31 29 8 26L3 30ZM6 26 22 10M13 19V12M15 17H22',
+    hoe:'M11 4 28 15 25 19 17 14 12 20 6 15Z',
+    lead:'M13 3C-2 3-1 25 13 25C27 25 29 5 13 3M13 8C22 8 21 20 13 20C4 20 5 8 13 8M20 21Q26 21 26 30L30 29Q30 20 23 17Z',
+    blueprint:'M4 3H27V28H4ZM8 11 15 6 23 11V23H8V11M13 23V15H18V23',
     steak:'M4 13Q9 3 20 5T28 18Q27 28 20 27L8 24Q0 22 4 13ZM10 12A4 4 0 1 0 17 13A4 4 0 1 0 10 12',
     leather:'M8 3Q15 9 24 3L29 9Q21 15 28 23L21 29 16 25 10 29 4 24Q10 15 3 9Z',
     lamb:'M7 15Q4 5 15 4T28 13Q26 21 16 19L9 25Q9 31 5 28L3 24Q4 21 7 22L11 17ZM14 12A3 3 0 1 0 20 11A3 3 0 1 0 14 12',
@@ -4521,15 +4695,22 @@ Enoch.samples={
     bench:'M3 9H29V14H3Z M6 14H10V26H6Z M22 14H26V26H22Z M10 19H22V22H10Z'
   };
   function icon(type,tier){
-    const handle=type==='axe'||type==='pickaxe'||type==='sword'||type==='shovel';
+    const handle=type==='hoe'||type==='axe'||type==='pickaxe'||type==='sword'||type==='shovel';
     return '<svg viewBox="0 0 32 32" width="34" height="34" fill="'+tones[tier]+'" stroke="#3b3029" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">'+
       (handle?'<path fill="#c98751" d="M3 26 18 8 22 11 7 30Z"/>':'')+
       '<path d="'+pictures[type]+'"/></svg>';
   }
-  W.toolName=item=>item.type==='backpack'?'Leather backpack':item.type==='watch'?'Pocket watch':materials[item.tier]+' '+item.type;
+  W.materials=materials;
+  W.tools=['pickaxe','axe','sword','shovel','hoe'];
+  W.toolName=item=>item.type==='lead'?'Leaf lead':item.type==='backpack'?'Leather backpack':item.type==='watch'?'Pocket watch':materials[item.tier]+' '+item.type;
   W.toolIcon=item=>icon(item.type,item.tier);
   W.toolModel=function(item){
     const b=W.sceneryBatch(),color=tones[item.tier],group=new T.Group();
+    if(item.type==='lead'){
+      for(let i=0;i<3;i++)b.add(new T.TorusGeometry(.136,.021,6,18),i===1?0x88ac47:0xb2ce6c,.035*i-.035,-.106,0,0,Math.PI/2);
+      b.box(0xbc8742,0,-.008,0,.115,.068,.08);
+      b.build(group,'Leaf lead');return group;
+    }
     if(item.type==='watch'){
       b.add(new T.CylinderGeometry(.135,.135,.045,20),0xffb743,0,0,0);
       b.add(new T.CylinderGeometry(.112,.112,.052,20),0xffefc4,0,0,0);
@@ -4545,6 +4726,10 @@ Enoch.samples={
       b.box(color,0,0,-.57,.12,.052,.75);
       b.add(new T.ConeGeometry(.076,.2,4),color,0,0,-1.04,-Math.PI/2);
       b.box(0xffe1a2,0,0,.17,.09,.09,.09);
+    }else if(item.type==='hoe'){
+      b.box(color,0,-.08,-.61,.134,.247,.079,.3);
+      b.box(color,0,-.205,-.651,.316,.112,.06,.3);
+      b.box(0xffefc0,0,-.262,-.666,.316,.023,.063,.3);
     }else if(item.type==='shovel'){
       b.box(color,0,0,-.67,.28,.068,.29);
       b.add(new T.ConeGeometry(.157,.16,4).scale(1,.99,.22),color,0,0,-.89,-Math.PI/2);
@@ -4619,7 +4804,7 @@ Enoch.samples={
     }
     function canPay(cost){return cost.every((n,i)=>amount(i)>=n)}
     function action(id,type,level,title,detail,cost,enabled,run){
-      const free=W.mode==='god'&&!id.startsWith('cook-')&&cost.some(Boolean);
+      const free=W.mode==='god'&&cost.some(Boolean);
       if(free)cost=[];
       const btn=document.createElement('button');
       btn.id=id;btn.disabled=!enabled||!canPay(cost);
@@ -4650,11 +4835,23 @@ Enoch.samples={
           return true;
         });
     }
+    const plans={Wall:0,Door:0,Fence:0};
     function campRecipes(){
       const heading=document.createElement('h2');heading.textContent='Camp';panel.append(heading);
-      action('openBuild','wood',0,'Build structures','Walls, doorways, fences and roofs',[],!document.body.classList.contains('underground'),()=>{
+      action('openBuild','wood',0,'Build structures','Walls, doors, fences and roofs',[],!document.body.classList.contains('underground'),()=>{
         beginBuild();return false;
       });
+      if(W.mode!=='god'){
+        for(const name of Object.keys(plans)){
+          action('plan-'+name,'blueprint',6,name+' blueprint',plans[name]+' ready · one per piece',[W.buildCosts[name]],true,()=>{
+            plans[name]++;return true;
+          });
+        }
+      }
+      const leaves=materials.map(name=>name==='Leaves'?3:0);
+      const lead=bag.tool('lead');
+      action('craft-lead','lead',13,'Leaf lead',lead?'Already crafted':'Hold to lead an animal',lead?[]:leaves,
+        !lead&&bag.slot('lead')>=0,()=>bag.give({kind:'tool',type:'lead',tier:13}));
       furnish('bed','Bed',[3,0,0,0,0,2],'Sleep until morning');
       furnish('stove','Stone stove',[1,8],'Wood-fired cooking');
       const pack=bag.tool('backpack'),cost=materials.map(name=>name==='Leather'?2:0);
@@ -4699,11 +4896,11 @@ Enoch.samples={
           });
         campRecipes();return;
       }
-      for(const type of ['pickaxe','axe','sword','shovel']){
+      for(const type of W.tools){
         const slot=bag.slot(type),owned=bag.tool(type)?.tier>=tier;
         const item={kind:'tool',type,tier};
         const cost=[1,0,0,0];cost[tier]=2;
-        const detail={shovel:'Dig planting holes',pickaxe:'Mine '+['stone','iron','diamond','all veins'][tier],
+        const detail={hoe:'Gather leaves from trees',shovel:'Dig planting holes',pickaxe:'Mine '+['stone','iron','diamond','all veins'][tier],
           axe:[5,4,2,1][tier]+' '+(tier===3?'hit':'hits')+' per tree',sword:[12,20,32,48][tier]+' damage'}[type];
         action('craft-'+type,type,tier,W.toolName(item),owned?'Already crafted':slot<0?'Free a slot first':detail,
           owned?[]:cost,!owned&&slot>=0,()=>reach&&bag.give(item));
@@ -4765,7 +4962,18 @@ Enoch.samples={
     return {collect,harvest,message,update,furniture,render,
       blocked(x,y,z,r){return furniture(x,y,z,r)||!!this.structures?.blocked(x,y,z,r)},
       get wood(){return stock[0]},
-      payWood(n){if(n>stock[0])return false;stock[0]-=n;return true},
+      plans,
+      supplies:amount,
+      payBuild(name){
+        if(W.mode==='god')return true;
+        if(name in plans){
+          if(!plans[name])return false;
+          plans[name]--;return true;
+        }
+        const cost=W.buildCosts[name];
+        if(cost>stock[0])return false;
+        stock[0]-=cost;return true;
+      },
       spendCore(){if(!stock[4])return false;stock[4]--;return true},connect(api){bag=api}};
   };
 })(Enoch);
@@ -5589,7 +5797,7 @@ Enoch.samples={
 ;
 (function(W){
   const T=THREE,span=3,half=span/2;
-  const costs={Wall:2,Doorway:2,Fence:1,Roof:3,Remove:0};
+  const costs=W.buildCosts={Wall:2,Door:2,Fence:1,Roof:3,Remove:0};
   // Walls share cell edges. Roof panels cover a single cell.
   function panel(type){
     const b=W.sceneryBatch(),wood=0x91522d;
@@ -5597,7 +5805,7 @@ Enoch.samples={
       for(let i=0;i<10;i++)b.box(i%2?0x633e2e:0x754833,0,2.92,i*.3-1.35,3,.16,.299);
       for(const s of [-1,1])b.box(wood,s*1.14,2.78,0,.12,.14,3);
     }else{
-      const fence=type==='Fence',door=type==='Doorway',h=fence?1.29:2.86;
+      const fence=type==='Fence',door=type==='Door',h=fence?.74:2.86;
       for(const s of [-1,1]){
         b.box(wood,s*1.433,h/2,0,.143,h,.205);
         if(door)b.box(0x744329,s*.764,1.13,0,.135,2.26,.23);
@@ -5605,7 +5813,7 @@ Enoch.samples={
       }
       const rows=fence?2:10;
       for(let i=0;i<rows;i++){
-        const y=fence?.49+i*.5:.142+.284*i,color=i%2?0xc58a50:0xd09960;
+        const y=fence?.27+i*.36:.142+.284*i,color=i%2?0xc58a50:0xd09960;
         if(door&&y<2.26){
           for(const s of [-1,1])b.box(color,s*1.082,y,0,.58,.276,.133);
         }else b.box(color,0,y,0,2.85,fence?.17:.276,.133);
@@ -5613,11 +5821,26 @@ Enoch.samples={
       if(!fence)b.box(0x78432b,0,2.78,0,3,.16,.2);
       if(door)b.box(wood,0,2.25,0,1.62,.15,.23);
     }
-    return b.build(new T.Group(),'Built '+type.toLowerCase());
+    const frame=b.build(new T.Group(),'Built '+type.toLowerCase());
+    if(type==='Door'){
+      // Two half-width doors slide behind their jambs to keep the opening clear.
+      for(const side of [-1,1]){
+        const leaf=W.sceneryBatch();
+        for(let i=0;i<4;i++)leaf.box(i%2?0x804925:0x92542b,(i-1.5)*.174,1.08,0,.169,2.16,.063);
+        for(const y of [.21,1.93])leaf.box(0x613a28,0,y,0,.69,.123,.083);
+        for(const face of [-1,1]){
+          leaf.box(0x443331,-side*.227,1.07,.05*face,.106,.246,.037);
+          leaf.add(new T.DodecahedronGeometry(.068),0xffbf53,-side*.227,1.07,.1*face);
+        }
+        const piece=leaf.build(frame,'Sliding door');
+        piece.position.set(side*.35,0,.163);
+      }
+    }
+    return frame;
   }
   W.building=function(scene,forest,delve,garden,work,sound){
     const bar=document.getElementById('buildBar'),readout=document.getElementById('buildInfo');
-    const parts=new Map(),models={},buttons=[];
+    const parts=new Map(),models={},buttons=[],sliding=new Set();
     let type='Wall',active=false,plan=null;
     const tint=new T.MeshBasicMaterial({color:0x42ffbc,transparent:true,opacity:.55,depthWrite:false});
     const preview=new T.Mesh(new T.BufferGeometry(),tint);
@@ -5639,7 +5862,14 @@ Enoch.samples={
     }
     document.getElementById('endBuild').onclick=e=>{toggle(false);e.currentTarget.blur()};
     const snap=(value,origin,edge)=>origin+span*(Math.round((value-origin)/span-edge)+edge);
-    function update(p,yaw){
+    function update(p,yaw,dt=0){
+      for(const part of sliding){
+        part.slide=T.MathUtils.clamp(part.slide+dt*(part.open?4:-4),0,1);
+        const offset=.35+.7*part.slide;
+        part.mesh.children[0].position.x=-offset;
+        part.mesh.children[1].position.x=offset;
+        if(part.slide===Number(part.open))sliding.delete(part);
+      }
       if(!active)return;
       if(delve.inside){toggle(false);return}
       const s=Math.sin(yaw),c=Math.cos(yaw),side=Math.abs(s)>Math.abs(c);
@@ -5651,6 +5881,8 @@ Enoch.samples={
       const key=roof?tileKey:edgeKey,old=parts.get(key);
       const px=roof?tileX:edgeX,pz=roof?tileZ:edgeZ;
       const bill=W.mode==='god'?0:costs[type];
+      const planned=bill&&type in work.plans;
+      const enough=planned?work.plans[type]>0:work.wood>=bill;
       const nearPlayer=Math.abs((side?p.x-px:p.z-pz))<.47&&Math.abs(side?p.z-pz:p.x-px)<1.85;
       let valid=removing?!!old:!old&&parts.size<300&&(roof||!nearPlayer);
       if(!removing&&valid){
@@ -5663,27 +5895,28 @@ Enoch.samples={
       }
       plan={key,px,pz,side,old,bill,valid};
       const text=!valid?(removing?'Aim at a piece':old?'Already built':parts.size>=300?'Build limit reached':'Choose a clear spot'):removing?'Remove piece':
+        planned?(enough?type+' blueprints  ·  '+work.plans[type]:'Craft a '+type.toLowerCase()+' blueprint'):
         (bill?bill+' wood  ·  '+work.wood+' held':'Free build');
       if(readout.textContent!==text)readout.textContent=text;
       preview.visible=!old&&!removing||!!old&&removing;
       preview.geometry=old?old.mesh.geometry:models[removing?'Wall':type].geometry;
       preview.rotation.y=side?Math.PI/2:0;
       preview.position.set(px,.012,pz);
-      tint.color.setHex(removing||!valid||work.wood<bill?0xff5950:0x60ffcb);
+      tint.color.setHex(removing||!valid||!enough?0xff5950:0x60ffcb);
     }
     function place(p,yaw){
       update(p,yaw);
       if(!plan?.valid)return;
       const {key,old,bill,px,pz,side}=plan;
       if(old){
-        old.mesh.removeFromParent();parts.delete(key);
+        old.mesh.removeFromParent();parts.delete(key);sliding.delete(old);
         if(old.bill)work.collect(0,old.bill);
       }else{
-        if(!work.payWood(bill)){work.message('Needs wood');return}
+        if(!work.payBuild(type)){work.message(type in work.plans?'Needs a '+type.toLowerCase()+' blueprint':'Needs wood');return}
         const mesh=models[type].clone();
         mesh.position.set(px,0,pz);
         mesh.rotation.y=side?Math.PI/2:0;
-        scene.add(mesh);parts.set(key,{mesh,type,bill,x:px,z:pz,side});
+        scene.add(mesh);parts.set(key,{mesh,type,bill,x:px,z:pz,side,slide:0,open:false});
       }
       sound.craft();update(p,yaw);
     }
@@ -5694,16 +5927,32 @@ Enoch.samples={
         if(dx>half+r||dz>half+r)continue;
         if(part.type==='Roof'){if(y>2.72-r)return true;continue}
         if((part.side?dx:dz)>.109+r)continue;
-        if(part.type==='Doorway'&&(part.side?dz:dx)<.69-r&&y<2.14-r)continue;
-        if(y<(part.type==='Fence'?1.34:2.87)+r)return true;
+        if(part.type==='Door'&&part.slide>.9&&(part.side?dz:dx)<.69-r&&y<2.14-r)continue;
+        if(y<(part.type==='Fence'?.8:2.87)+r)return true;
       }
       return false;
+    }
+    function near(p){
+      if(active||p.y>1.6)return;
+      let door,best=2.4;
+      for(const part of parts.values()){
+        if(part.type!=='Door')continue;
+        const d=Math.hypot(p.x-part.x,p.z-part.z);
+        if(d<best){door=part;best=d}
+      }
+      if(!door)return;
+      return {x:door.x,y:1.25,z:door.z,label:door.open?'Close door':'Open door',harvest(){
+        if(!door.mesh.parent)return;
+        const dx=Math.abs(door.x-p.x),dz=Math.abs(door.z-p.z);
+        if(door.open&&(door.side?dx:dz)<.45&&(door.side?dz:dx)<.96)return;
+        door.open=!door.open;sliding.add(door);sound.craft();
+      }};
     }
     function roof(x,z){
       if(!parts.size)return false;
       return parts.has(snap(x,W.spawn.x,0)+','+snap(z,W.spawn.z,0));
     }
-    return {toggle,update,place,blocked,roof,get active(){return active}};
+    return {toggle,update,place,blocked,roof,near,get active(){return active}};
   };
 })(Enoch);
 
@@ -5754,7 +6003,7 @@ Enoch.samples={
     return null;
   }
   function changeRoom(destination,x,z,angle){
-    builder.toggle(false);
+    builder.toggle(false);farm.release();
     destination.add(hiker.root,camera,scene.getObjectByName('Mushroom visions')||delve.room.getObjectByName('Mushroom visions'));
     stop();mouse.free();inventory.close();swim(false);
     p.set(x,delve.inside?0:W.ground(x,z),z);
@@ -5903,8 +6152,14 @@ Enoch.samples={
     inventory.useHeld(item=>{
       swingAt=now;
       cooldown=item.kind==='rock'?.55:[.5,.44,.39,.34][item.tier];
+      if(item.type==='lead')return;
       if(delve.inside){delve.swing(p,yaw,item,now);return}
       if(farm.strike(p,yaw,item,now))return;
+      if(item.type==='hoe'){
+        const leaves=forest.gather(p,yaw,now,item.tier);
+        if(leaves)work.collect(13,leaves);
+        sound.chop(leaves?1:0);return;
+      }
       if(item.type==='shovel'){
         if(grounded&&!swimming)garden.dig(p,yaw,work,delve);
         return;
@@ -5965,9 +6220,13 @@ Enoch.samples={
   };
   // Pull the camera along the view ray, stopping in front of any hillside.
   // At zero distance the camera is exactly at eye height, with the same lens.
+  let leadView=0;
   function follow(dt){
     arm=T.MathUtils.damp(arm,wanted,14,dt);
     if(Math.abs(arm-wanted)<.003)arm=wanted;
+    // Look over the follower in third person without changing flight or mouse aim.
+    leadView=T.MathUtils.damp(leadView,farm.leading&&!flying?.36:0,9,dt);
+    if(!flying&&leadView>.0001)camera.rotation.x-=leadView*clamp((arm-.6)/1.6,0,1)*clamp(1-Math.abs(pitch),0,1);
     back.set(0,0,1).applyQuaternion(camera.quaternion);
     // Ease over the right shoulder. Sweep this same camera ray against
     // the mountains and bring it back to the eyes in first person.
@@ -6003,7 +6262,7 @@ Enoch.samples={
     e.stopImmediatePropagation();
   },true);
   function die(velocity){
-    builder.toggle(false);
+    builder.toggle(false);farm.release();
     inventory.close();stop();mouse.free();eating.cancel();
     document.body.classList.remove('drowning');
     W.uniforms.wake.value.set(0,0,0);
@@ -6058,7 +6317,7 @@ Enoch.samples={
     pitch=defaultPitch;arm=wanted=defaultArm;
   }
   function crash(speed){
-    builder.toggle(false);
+    builder.toggle(false);farm.release();
     sound.crash();
     stop();inventory.close();mouse.free();
     W.uniforms.wake.value.set(0,0,0);
@@ -6198,10 +6457,10 @@ Enoch.samples={
     }
     delve.update(p,yaw,now,dt,guard);
     const first=follow(dt);
-    const livestock=!indoor&&farm.update(p,now,dt);
+    const livestock=!indoor&&farm.update(p,now,dt,inventory.equipped);
     const dropped=drops.update(p,dt,now);
     inventory.update(p,now,camera,flying||swimming||!grounded,livestock,dropped);
-    builder.update(p,yaw);
+    builder.update(p,yaw,dt);
     const cooling=now-swingAt<cooldown;
     if(cooling||hotbar.classList.contains('cooling')){
       hotbar.classList.toggle('cooling',cooling);
@@ -6209,6 +6468,7 @@ Enoch.samples={
     }
     const swing=Math.sin(Math.PI*clamp((now-swingAt)/.34,0,1));
     hiker.update(p,dir,dt,travel,!grounded,first,yaw,mouse.aiming,flying,pitch,swimming,inventory.equipped,swing,guard);
+    farm.drawLead(hiker.leadGrip,p);
     if(vitals.dead){
       const velocity=dir.clone().multiplyScalar(speed);
       velocity.y+=vy;
