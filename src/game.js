@@ -3338,11 +3338,13 @@
     ['AI person','Fights zombies','#d9986e','M4 15V8L9 4H22L28 8V15H20L16 11L12 15Z','#4395cc'],
     ['Chicken','Lays eggs','#ffcb63','M10 11V6Q12 1 15 7Q19 0 20 7Q25 4 23 11Z','#eb5145'],
     ['Cow','Gives milk','#fff0d3','M7 16Q0 13 1 8L8 11L14 8L12 16ZM18 8L25 10L31 8Q32 13 26 16Z','#4b3940'],
-    ['Sheep','Gives wool','#775349','M4 15Q0 9 8 8Q7 1 14 5Q20 0 23 7Q32 7 28 16L23 13L17 15L10 13Z','#fff0d4']
+    ['Sheep','Gives wool','#775349','M4 15Q0 9 8 8Q7 1 14 5Q20 0 23 7Q32 7 28 16L23 13L17 15L10 13Z','#fff0d4'],
+    ['Zombie dog','Hunts sheep','#586256','M5 17L2 2L13 8L18 8L30 2L27 17L21 12L16 14L10 11Z','#354340']
   ];
   function icon([name,,skin,shape,trim]){
-    const eyes=name==='Zombie'?'#ffba44':'#1d2630';
-    const nose=name==='Chicken'?'<path d="M11 21H21L16 26Z" fill="#e97423"/>':
+    const eyes=name.startsWith('Zombie')?'#ffba44':'#1d2630';
+    const nose=name==='Zombie dog'?'<ellipse cx="16" cy="24" rx="7" ry="5" fill="#d4d1aa"/><path d="M12 21H20L16 25Z" fill="#171f29"/><path d="M11 25L13 30L14 25M18 25L19 30L21 25" fill="#fff"/>':
+      name==='Chicken'?'<path d="M11 21H21L16 26Z" fill="#e97423"/>':
       name==='Cow'?'<rect x="8" y="21" rx="4" width="16" height="8" fill="#f59997"/><path d="M12 24V26M20 24V26" stroke="#593531" stroke-width="2"/>':
       '<path d="M13 24H19" stroke="#553534" stroke-width="2"/>';
     return '<svg aria-hidden="true" viewBox="0 0 32 32"><rect x="5" y="7" width="22" height="21" rx="8" fill="'+skin+'"/>'+
@@ -5240,6 +5242,33 @@ Enoch.samples={
         break;
       }
     }
+    function loseAnimal(animal,now){
+      if(animal===follower)release();
+      animal.root.visible=false;animal.respawn=now+180;
+      animal.panic=0;animal.next=0;
+      if(animal.placed){animal.root.removeFromParent();herd.splice(herd.indexOf(animal),1)}
+    }
+    function nearestSheep(p,range){
+      let sheep=null;
+      for(const a of herd){
+        if(a.kind!==0||!a.hp)continue;
+        const d=p.distanceTo(a.root.position);
+        if(d<range){range=d;sheep=a}
+      }
+      return sheep;
+    }
+    function chase(sheep,dog,now,bite){
+      const pt=sheep.root.position;
+      sheep.escape=Math.atan2(dog.x-pt.x,dog.z-pt.z);
+      sheep.panic=now+.6;
+      if(!bite)return false;
+      sheep.hp=Math.max(0,sheep.hp-4);
+      sheep.recoil=now+.23;sound.slash(true);
+      if(sheep.hp)return false;
+      // Dogs eat the entire sheep. Only a player's kill earns materials.
+      loseAnimal(sheep,now);
+      return true;
+    }
     function strike(p,yaw,item,now){
       const damage=item.kind==='rock'?4:item.type==='axe'?7+3*item.tier:
         item.type==='sword'?[12,20,32,48][item.tier]:0;
@@ -5252,17 +5281,14 @@ Enoch.samples={
         if(d<best&&dx*sin(yaw)+dz*cos(yaw)>=.56*d){best=d;target=animal}
       }
       if(!target)return false;
-      const {root,kind}=target;
       target.hp=Math.max(0,target.hp-damage);
       sound.slash(true);
       if(target.hp){
         target.recoil=now+.23;
-        work.message(species[kind]+'  ·  '+target.hp+' HP');
+        work.message(species[target.kind]+'  ·  '+target.hp+' HP');
       }else{
-        if(target===follower)release();
-        root.visible=false;target.respawn=now+180;
-        if(target.placed){root.removeFromParent();herd.splice(herd.indexOf(target),1)}
-        work.harvest(kind);
+        loseAnimal(target,now);
+        work.harvest(target.kind);
       }
       return true;
     }
@@ -5281,19 +5307,20 @@ Enoch.samples={
         const d=pt.distanceTo(p);
         root.visible=d<145;
         if(!root.visible)continue;
-        const led=animal===follower;
+        const led=animal===follower,flee=!led&&animal.panic>now;
         if(led)animal.turn=Math.atan2(pt.x-p.x,pt.z-p.z);
+        else if(flee){animal.turn=animal.escape;animal.next=0}
         else if(now>=animal.next){
           animal.next=now+2+rng()*4;
           animal.walk=rng()>.41;
           animal.turn=hypot(pt.x-x,pt.z-z)>5?Math.atan2(pt.x-x,pt.z-z):rng()*2*PI;
         }
-        let moving=led?d>1.46:animal.walk&&d>2.65&&d<78;
+        let moving=led?d>1.46:flee||(animal.walk&&d>2.65&&d<78);
         if(moving){
           const diff=animal.turn-root.rotation.y;
-          root.rotation.y+=Math.atan2(sin(diff),cos(diff))*Math.min(1,dt*(led?10:2.6));
-          const travel=led?Math.min(dt*9,Math.max(0,hypot(pt.x-p.x,pt.z-p.z)-1.46)):dt*(kind===2?.59:.83);
-          const angle=led?animal.turn:root.rotation.y;
+          root.rotation.y+=Math.atan2(sin(diff),cos(diff))*Math.min(1,dt*(led||flee?10:2.6));
+          const travel=led?Math.min(dt*9,Math.max(0,hypot(pt.x-p.x,pt.z-p.z)-1.46)):dt*(flee?2.45:kind===2?.59:.83);
+          const angle=led||flee?animal.turn:root.rotation.y;
           // Substeps keep even sprinting animals on the correct side of a fence.
           const radius=[.41,.51,.24][kind];
           const walkable=(x,z)=>W.ground(x,z)===0&&!forest.blocked(x,0,z,radius)&&
@@ -5329,14 +5356,14 @@ Enoch.samples={
         }else if(d<best&&now>=animal.ready){
           best=d;
           closest={x:pt.x,y:head.position.y+.33,z:pt.z,label:actions[kind],harvest(){
-            if(now<animal.ready)return;
+            if(!animal.hp||now<animal.ready)return;
             animal.ready=now+60;work.collect(5+kind,1);sound.pickup(false);
           }};
         }
       }
       return closest;
     }
-    return {update,strike,release,drawLead,occupied,get leading(){return !!follower},
+    return {update,strike,release,drawLead,occupied,nearestSheep,chase,get leading(){return !!follower},
       get placed(){return herd.filter(a=>a.placed).length},
       spawn(kind,x,z){
         if(W.mode!=='god'||!models[kind]||!clear(x,z)||occupied(x,z))return false;
@@ -5346,11 +5373,87 @@ Enoch.samples={
 })(Enoch);
 
 ;
+// A lean, patchy coat, torn ears and amber eyes distinguish the night hunters.
+(function(W){
+  const T=THREE,{sin,cos,PI}=Math;
+  const ash=0x485055,fur=0x30333d,moss=0x87a762,cream=0xd4d1aa,ink=0x161b23;
+  function oval(b,c,x,y,z,w,h,d,pitch=0){
+    b.add(new T.IcosahedronGeometry(1,1).scale(w,h,d),c,x,y,z,pitch);
+  }
+  W.hound=function(){
+    const root=new T.Group(),coat=W.sceneryBatch(),head=W.sceneryBatch();
+    root.name='Zombie dog';
+    oval(coat,ash,0,0,0,.25,.266,.59);
+    oval(coat,fur,0,.14,0,.224,.18,.514);
+    oval(coat,ash,0,.044,-.331,.263,.336,.28);
+    oval(coat,cream,0,.035,-.439,.19,.307,.2,-.5);
+    oval(coat,fur,0,.21,-.405,.256,.344,.251,-.54);
+    oval(coat,moss,.128,.134,.268,.14,.148,.137);
+    oval(coat,moss,-.154,.041,-.282,.143,.161,.176);
+    for(const s of [-1,1]){
+      for(let k=0;k<3;k++){
+        coat.box(cream,.236*s,.003,-.15+.089*k,.036,.181-k*.021,.033,-.29);
+        coat.add(new T.ConeGeometry(.084,.246,4),ash,.159*s,.046+.063*k,-.422-.051*k,2.67);
+      }
+      oval(head,fur,s*.152,-.037,-.044,.127,.133,.172);
+      const h=s===1?.334:.246;
+      head.add(new T.ConeGeometry(.145,h,4),ash,.166*s,.152+h*.38,0,.18,.76,-s*.28);
+      head.add(new T.ConeGeometry(.087,h*.7,4),0x807471,.175*s,.152+h*.34,-.052,.18,.76,-s*.28);
+      oval(head,ink,s*.124,.043,-.182,.08,.053,.042);
+      head.box(fur,s*.12,.095,-.174,.166,.052,.074,0,-.18*s,.25*s);
+      head.add(new T.ConeGeometry(.028,.077,5),0xfff0c3,.091*s,-.137,-.332,PI);
+    }
+    oval(head,ash,0,.018,0,.238,.226,.248);
+    oval(head,moss,-.059,.15,-.091,.094,.092,.086);
+    oval(head,cream,0,-.046,-.253,.132,.102,.185);
+    oval(head,ink,0,-.023,-.415,.089,.062,.059);
+    const body=coat.build(root,'Bristled coat');
+    const muzzle=head.build(body,'Muzzle');muzzle.position.set(0,.29,-.579);
+    const eyes=W.sceneryBatch(),jaw=W.sceneryBatch(),tail=W.sceneryBatch();
+    for(const s of [-1,1])eyes.box(0xffad27,s*.123,.039,-.221,.076,.031,.023,0,-.28*s,.19*s);
+    eyes.build(muzzle,'Ember eyes',false);
+    oval(jaw,fur,0,0,-.102,.109,.061,.156);
+    oval(jaw,0xad5b64,0,.022,-.14,.082,.039,.125);
+    jaw.build(muzzle,'Jaw').position.set(0,-.156,-.127);
+    oval(tail,fur,0,0,.209,.103,.109,.296);
+    oval(tail,moss,0,.017,.435,.072,.076,.144,-.18);
+    tail.build(body,'Tail').position.set(0,.105,.398);
+    for(const z of [-.335,.33])for(const s of [-1,1]){
+      const leg=W.sceneryBatch(),front=z<0;
+      oval(leg,ash,0,-.136,0,.097,.226,.115,front?.1:-.42);
+      leg.box(fur,0,-.379,.018,.094,.277,.099,front?-.18:-.48);
+      oval(leg,s<0?cream:ash,0,-.534,.013,.066,.067,.111);
+      leg.build(root,front?'Foreleg':'Hind leg').position.set(s*.175,.6,z);
+    }
+    return root;
+  };
+  W.animateHound=function(a,moving,now){
+    const {root,body}=a,[head,tail]=body.children;
+    const pace=a.travel*4.24,swing=moving?.68*sin(pace):0;
+    const chewing=a.feast>now,bite=Math.max(0,(a.attack-.65)/.44);
+    body.position.y=.634+.017*sin(now*3+a.phase)+(moving?.069*Math.abs(sin(pace)):0);
+    body.rotation.x=a.flash*1.5-(chewing?.45:bite*.22);
+    head.rotation.x=chewing?-.43+.097*sin(now*13):.09*swing-.12+.25*bite;
+    head.position.z=-.579-.142*bite;
+    head.children[1].rotation.x=chewing?-.28-.23*cos(now*13):-.13-.4*bite;
+    tail.rotation.x=moving?-.14:.44;
+    tail.rotation.y=.27*sin(now*6+a.phase);
+    for(let j=0;j<4;j++){
+      const leg=root.children[j+1],sign=j===0||j===3?1:-1;
+      leg.rotation.x=sign*swing;
+      leg.position.y=.6*cos(swing)+(moving?.09*Math.max(0,sign*cos(pace)):0);
+    }
+  };
+})(Enoch);
+
+;
 // Surface inhabitants share the player's scale and the building collision map.
 (function(W){
   const T=THREE,{PI,sin,cos,hypot}=Math;
-  const kinds=['Villager','Zombie','AI person'];
+  const kinds=['Villager','Zombie','AI person','Zombie dog'];
+  const hostile=a=>a.kind==='Zombie'||a.dog;
   function model(kind,variant){
+    if(kind==='Zombie dog')return W.hound();
     const undead=kind==='Zombie',villager=kind==='Villager';
     const root=new T.Group(),body=new T.Group();
     root.name=kind;root.add(body);body.name='Body';body.position.y=.82;
@@ -5427,13 +5530,13 @@ Enoch.samples={
     let nextSpawn=0,nightfall=false;
     const animal={Sheep:0,Cow:1,Chicken:2};
     function add(kind,x,y,z,wild){
-      const variant=kind==='Zombie'?0:Math.floor(random()*3),key=kind+variant;
+      const dog=kind==='Zombie dog',variant=dog||kind==='Zombie'?0:Math.floor(random()*3),key=kind+variant;
       if(!models.has(key))models.set(key,model(kind,variant));
       const root=models.get(key).clone(),body=root.children[0];
       root.position.set(x,y,z);root.rotation.y=random()*2*PI;
       root.userData.wild=wild;scene.add(root);
-      actors.push({root,body,kind,wild,pt:root.position,home:root.position.clone(),angle:root.rotation.y,
-        hp:30,next:0,attack:0,warn:0,flash:0,phase:random()*6,travel:0});
+      actors.push({root,body,kind,wild,dog,feast:0,pt:root.position,home:root.position.clone(),angle:root.rotation.y,
+        hp:dog?20:30,next:0,attack:0,warn:0,flash:0,phase:random()*6,travel:0});
     }
     function free(x,y,z,r){
       return y>=0&&!solid(x,y+.55,z,r,true);
@@ -5470,10 +5573,10 @@ Enoch.samples={
       }
       return true;
     }
-    function nearest(p,range){
+    function nearest(p,range,includeDogs=false){
       let target;
       for(const a of actors){
-        if(a.hp<=0||a.kind!=='Zombie')continue;
+        if(a.hp<=0||!hostile(a)||a.dog&&!includeDogs)continue;
         const d=p.distanceTo(a.pt);
         if(d<range){range=d;target=a}
       }
@@ -5490,7 +5593,7 @@ Enoch.samples={
       if(!power)return false;
       let target,best=item.type==='sword'?3.45:2.7;
       for(const z of actors){
-        if(z.kind!=='Zombie'||z.hp<=0)continue;
+        if(!hostile(z)||z.hp<=0)continue;
         const d=z.pt.distanceTo(p);
         if(d<best&&((p.x-z.pt.x)*sin(yaw)+(p.z-z.pt.z)*cos(yaw))>=.2*d&&clearPath(p,z.pt)){
           target=z;best=d;
@@ -5511,11 +5614,22 @@ Enoch.samples={
       const d=p.distanceTo(pt);
       root.visible=d<130;
       if(!root.visible)return;
-      const threat=!zombie&&nearest(pt,villager?10:14);
+      const threat=!hostile(a)&&nearest(pt,villager?10:14,true);
       const target=zombie?p:threat?.pt;
+      const sheep=a.dog&&a.feast<=now&&farm.nearestSheep(pt,58);
       let move=false,speed=.94;
       a.flash=Math.max(0,a.flash-dt);a.attack=Math.max(0,a.attack-dt);
-      if(target&&(threat||d<36)){
+      if(sheep){
+        const prey=sheep.root.position,distance=pt.distanceTo(prey);
+        a.angle=Math.atan2(pt.x-prey.x,pt.z-prey.z);
+        speed=4.6;
+        move=distance>1.18;
+        if(distance<7&&clearPath(pt,prey)){
+          const bite=!move&&!a.attack;
+          if(farm.chase(sheep,pt,now,bite))a.feast=now+2.4;
+          if(bite)a.attack=1.09;
+        }
+      }else if(target&&(threat||d<36)){
         const range=pt.distanceTo(target);
         a.angle=Math.atan2(pt.x-target.x,pt.z-target.z)+(villager?PI:0);
         if(villager){move=true;speed=2.65}
@@ -5539,7 +5653,7 @@ Enoch.samples={
           a.angle=pt.distanceTo(a.home)>radius?Math.atan2(pt.x-a.home.x,pt.z-a.home.z):random()*2*PI;
           a.next=now+2+3*random();a.walk=random()>.22;
         }
-        move=a.walk&&d>1.85;
+        move=a.walk&&d>1.85&&a.feast<=now;
       }
       const angle=a.angle-root.rotation.y;
       root.rotation.y+=Math.atan2(sin(angle),cos(angle))*Math.min(1,dt*7);
@@ -5548,6 +5662,7 @@ Enoch.samples={
         move=step(a,a.angle,length)||step(a,a.angle+1.13,length)||step(a,a.angle-1.13,length);
         if(!move)a.next=0;
       }
+      if(a.dog)return W.animateHound(a,move,now);
       const swing=move?.47*sin(a.travel*5.25):0;
       const reach=zombie?-1.22-.14*sin(4*now+a.phase)-(a.warn?.72:0):0;
       body.position.y=.82+.013*sin(now*2.67+a.phase)+.047*Math.abs(swing);
@@ -5569,9 +5684,10 @@ Enoch.samples={
       if(!night)nightfall=false;
       if(!outside){document.body.classList.remove('threat');return}
       if(night&&(!nightfall||now>=nextSpawn)){
-        const count=actors.filter(a=>a.wild).length;
+        const count=actors.filter(a=>a.wild&&!a.dog).length;
         const attempts=nightfall?1:3;
         for(let i=0;i<attempts&&count+i<6;i++)place('Zombie',p,yaw,true);
+        if(actors.filter(a=>a.wild&&a.dog).length<2)place('Zombie dog',p,yaw,true);
         nextSpawn=now+18;nightfall=true;
       }
       for(const a of actors)if(a.hp>0)advance(a,p,yaw,now,dt,guard);

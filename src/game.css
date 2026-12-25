@@ -589,6 +589,7 @@ body.building :is(#hotbar,#jump,#pick),body:has(dialog[open]) #buildBar{display:
 #catalog .creatures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
 #catalog .creatures button{display:flex;flex-direction:column;justify-content:center;align-items:center;height:auto;padding:14px 3px;gap:6px}
 #catalog .creatures svg{width:46px;height:46px}
+#catalog #spawn-zombie-dog{grid-column:1/-1;flex-direction:row;gap:12px;padding:6px 3px}
 #catalog .creatures b{font-size:14px}
 #catalog .creatures small{font-size:12px;color:#bee0e2}
 @media(max-width:480px){#catalog .creatures{grid-template-columns:1fr 1fr}}
