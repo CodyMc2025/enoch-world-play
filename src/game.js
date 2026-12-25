@@ -1402,7 +1402,7 @@
     const basis=new T.Matrix4(),parent=new T.Quaternion();
     function solve(){
       for(const {p,prev} of particles){
-        const wet=p.y<W.waterLevel;
+        const wet=!root.parent?.userData.floor&&p.y<W.waterLevel;
         delta.subVectors(p,prev).multiplyScalar(wet?.932:.996);
         prev.copy(p);
         p.add(delta);
@@ -1418,7 +1418,7 @@
           a.p.add(delta);b.p.sub(delta);
         }
         for(const {p,prev,radius} of particles){
-          const ground=(root.parent?.name==='Underground'?0:W.ground(p.x,p.z))+radius;
+          const ground=(root.parent?.userData.floor||W.ground)(p.x,p.z)+radius;
           if(p.y<ground){
             p.y=ground;
             prev.y=ground;
@@ -1459,9 +1459,308 @@
 })(Enoch);
 
 ;
+// In metres relative to the hip. Each row goes from heel strike through
+// support, toe-off, recovery and the next reach. The row wraps at one cycle.
+(function(W){
+  const T=THREE,{sin,cos,PI,atan2,hypot,acos}=Math;
+  const {clamp,lerp,damp,smoothstep}=T.MathUtils;
+  const walk=[
+    [.32,.025,.24],[.16,0,0],[-.02,0,0],[-.20,.002,-.01],
+    [-.35,.035,-.22],[-.41,.115,-.57],[-.30,.158,-.67],[-.10,.131,-.41],
+    [.09,.093,-.16],[.245,.065,.04],[.348,.05,.21],[.376,.041,.29]
+  ];
+  const run=[
+    [.32,.023,.14],[.055,0,0],[-.22,.011,-.08],[-.435,.108,-.56],
+    [-.536,.246,-.95],[-.473,.409,-1.16],[-.255,.455,-1.15],[-.013,.382,-.73],
+    [.224,.304,-.36],[.406,.224,-.06],[.514,.154,.14],[.473,.079,.21]
+  ];
+  function sample(keys,cycle,k){
+    const u=cycle*12,i=Math.floor(u),t=u-i;
+    const a=keys[(i+11)%12][k],b=keys[i%12][k],c=keys[(i+1)%12][k],d=keys[(i+2)%12][k];
+    return b+.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)));
+  }
+  const ease=(a,b,t)=>smoothstep(t,a,b);
+  // Both feet use the actual joint lengths. A bent knee meets the chosen
+  // ankle position while the foot rolls independently over the toe.
+  function legPose(limb,forward,side,drop,roll){
+    const {thigh,shin,foot}=limb,upper=.403,lower=.39;
+    const h=hypot(drop,side),d=clamp(hypot(h,forward),.16,upper+lower-.0001);
+    const tilt=atan2(side,drop);
+    const flex=acos(clamp((d*d-upper*upper-lower*lower)/(2*upper*lower),-1,1));
+    const hip=atan2(forward,h)+atan2(lower*sin(flex),upper+lower*cos(flex));
+    thigh.rotation.set(hip,0,tilt,'ZXY');
+    shin.rotation.x=-flex;
+    foot.rotation.set(roll-hip+flex,0,-tilt);
+  }
+  W.motion=function(hips,torso,head,limbs){
+    const left=limbs[0],right=limbs[1];
+    let sprint=0,air=0,age=0,landing=1,impact=0,previousFall=0,brace=0;
+    const target=new T.Vector3(),elbow=new T.Vector3(),pole=new T.Vector3();
+    const down=new T.Vector3(0,-1,0),rotation=new T.Quaternion();
+    // Reach the off hand towards the haft. Solve in chest space so turning,
+    // leaning and standing on a slope all keep the grip in the same place.
+    function twoHands(gear,factor){
+      gear.localToWorld(target.set(0,0,.108));
+      torso.worldToLocal(target).sub(left.arm.position);
+      const d=clamp(target.length(),.08,.621);
+      target.normalize();
+      pole.set(-.82,-1,.18);pole.addScaledVector(target,-pole.dot(target)).normalize();
+      const along=(d*d+.304**2-.321**2)/(2*d);
+      elbow.copy(target).multiplyScalar(along).addScaledVector(pole,Math.sqrt(Math.max(0,.304**2-along**2)));
+      target.multiplyScalar(d).sub(elbow).normalize();
+      rotation.setFromUnitVectors(down,elbow.normalize());
+      left.arm.quaternion.slerp(rotation,factor);
+      target.applyQuaternion(rotation.invert());
+      left.elbow.quaternion.slerp(rotation.setFromUnitVectors(down,target),factor);
+    }
+    function animate({dt,time,dir,heading,weight,stride,speed,airborne,vy,floor,p,item,gear,progress,guard,wings}){
+      const travel=hypot(dir.x,dir.z);
+      const sideways=travel?(dir.x*cos(heading)-dir.z*sin(heading))/travel:0;
+      const ahead=travel?-(dir.x*sin(heading)+dir.z*cos(heading))/travel:1;
+      const moving=weight*(1-air);
+      sprint=damp(sprint,ease(4.4,7,speed),11,dt);
+      brace=damp(brace,guard?1:0,19,dt);
+      if(airborne){
+        age+=dt;landing=1;previousFall=vy;
+      }else if(age){
+        impact=clamp(-previousFall/4.2,.15,1.4);landing=age=0;
+      }
+      air=damp(air,airborne?1:0,airborne?22:27,dt);
+      landing=Math.min(1,landing+dt/.33);
+      const squash=impact*Math.sin(PI*landing)*(1-landing)*1.57;
+      const rise=airborne?0:clamp(floor(p.x-.35*sin(heading),p.z-.35*cos(heading))-floor(p.x,p.z),-.26,.35);
+      const float=1-ease(1,4.5,Math.abs(vy)),descend=ease(-.2,3.9,-vy);
+      const breathing=sin(time*2.58)*(1-weight)*(1-air);
+      const phase=2*stride,cycle=stride/(2*PI);
+      const chopping=gear&&['axe','hoe','pickaxe','shovel'].includes(item?.type);
+      const sword=item?.type==='sword',weapon=chopping||sword||item?.kind==='rock';
+      const load=weapon?ease(0,.28,progress)*(1-ease(.28,.55,progress)):0;
+      const hit=weapon?ease(.27,.55,progress)*(1-ease(.59,1,progress)):0;
+      const strike=load+hit;
+      const crouch=.13*squash+.052*brace+(chopping?.105:.056)*hit;
+      hips.position.x=.024*moving*cos(stride-1.09)+.04*(load-hit);
+      hips.position.y=.883-.015*moving-.004*breathing-crouch-.12*Math.abs(rise)
+        -moving*lerp(.023,.046,sprint)*cos(phase-.7)-air*(.038+.066*float);
+      torso.rotation.set(-.025-.014*breathing-(.074+.22*sprint)*moving-clamp(rise,-.075,.22)
+        -.25*squash-air*(.09+.16*float)-.16*brace+.105*load-(chopping?.48:.185)*hit,
+        -.127*moving*cos(stride+.18)-.4*load+(sword?.68:.27)*hit,
+        -.037*moving*sin(stride)-.055*air+.074*load-.052*hit);
+      head.rotation.set(-.73*torso.rotation.x+.016*breathing-.075*descend*air-.12*(item?.lift||0),
+        -.79*torso.rotation.y,-.82*torso.rotation.z);
+      for(const limb of limbs){
+        const {s,arm,elbow}=limb;
+        const t=(cycle+(s<0?.5:0))%1;
+        const reach=lerp(sample(walk,t,0),sample(run,t,0),sprint)*weight;
+        const height=lerp(sample(walk,t,1),sample(run,t,1),sprint)*weight;
+        const tilt=lerp(sample(walk,t,2),sample(run,t,2),sprint)*weight;
+        const kick=s>0?.29-.18*descend:-.22+.11*descend;
+        const fwd=lerp(ahead*reach+.115*s*brace-.12*s*strike,kick,air);
+        const side=sideways*reach*.65*(1-air)+s*(.015+.056*brace+.088*strike+.055*air+.048*squash)-hips.position.x;
+        const across=s*.115+side+hips.position.x;
+        const x=p.x+across*cos(heading)-fwd*sin(heading);
+        const z=p.z-across*sin(heading)-fwd*cos(heading);
+        const ground=airborne?0:clamp(floor(x,z)-floor(p.x,p.z),-.29,.32);
+        const lift=lerp(Math.max(0,height)+ground,(s>0?.118+.18*float:.085+.095*float)*(1-.95*descend),air);
+        legPose(limb,fwd,side,Math.max(.15,hips.position.y-.102-lift),
+          lerp(tilt+clamp(rise*1.8,-.5,.55),-.24-.42*float+.28*descend,air));
+        const pump=-s*cos(stride-.17)*moving;
+        const jump=.58+1.36*float+.65*(1-descend);
+        const shoulder=lerp(-.13+.023*breathing+(.39+.42*sprint)*pump-.38*sprint*moving,jump,air);
+        const bend=.25+(.15+.88*sprint)*moving+.16*pump+.22*air;
+        arm.rotation.set(lerp(shoulder-.43*squash,1.45,brace),0,
+          s*lerp(.133+.045*moving+.037*pump+.47*air+.25*squash,.32,brace),'XYZ');
+        elbow.rotation.set(lerp(bend,1.2,brace),0,0);
+      }
+      if(guard||!item||wings)return;
+      if(weapon){
+        const {arm,elbow}=right;
+        arm.rotation.set(.34+.19*moving+1.02*load+(chopping?1.36:1.03)*hit,
+          -.23-(sword?.84:.04)*load+(sword?1.26:.56)*hit,.24+.04*load-.23*hit,'YXZ');
+        elbow.rotation.x=1.12-.16*load-.86*hit;
+        if(gear){
+          const end=item.type==='shovel'?-.57:item.type==='hoe'?.66:.03;
+          const angle=.97+.075*sin(phase)*moving+(sword?.35:1.12)*load+(end-.97)*hit;
+          gear.rotation.x=angle-arm.rotation.x-elbow.rotation.x;
+          if(chopping)twoHands(gear,Math.min(1,1.75*strike));
+        }
+      }else{
+        const lift=item.lift||0;
+        right.arm.rotation.set(.47+.62*lift,-.36+.81*lift,.18*(1-lift),'YXZ');
+        right.elbow.rotation.x=1.47+.56*lift;
+      }
+    }
+    function reset(){
+      sprint=air=age=impact=previousFall=brace=0;landing=1;
+      hips.position.x=0;
+      for(const {thigh,foot,elbow} of limbs){thigh.rotation.z=foot.rotation.z=0;elbow.rotation.set(0,0,0)}
+    }
+    return {animate,reset};
+  };
+})(Enoch);
+
+;
+// Each rigid piece follows a joint, so knees and elbows can bend between plates.
+(function(W){
+  const T=THREE;
+  const palettes=[
+    [0xc78046,0x784329,0xf1bc76,0x532c20],
+    [0x889bae,0x526375,0xc0ced9,0x344155],
+    [0xdce6ef,0x8498ad,0xffffff,0x40546a],
+    [0x30e4da,0x0c969f,0xb6fff2,0x15536b]
+  ].map(row=>row.map(c=>new T.Color(c)));
+  W.armour=function(head,torso,limbs,eyeTool){
+    const pieces=[[],[],[],[]],current=[-1,-1,-1,-1];
+    // These four batch colours mark the part of the tier palette to use.
+    const base=0xff0000,shadow=0x00ff00,light=0x0000ff,edge=0xff00ff;
+    const brass=0xffbd52,leather=0x4d2a20;
+    function mount(slot,joint,make){
+      const b=W.sceneryBatch();
+      const ring=(colour,y,r1,r2,h,depth=1,z=0)=>
+        b.add(new T.CylinderGeometry(r1,r2,h,12).scale(1,1,depth),colour,0,y,z);
+      const oval=(colour,x,y,z,w,h,d)=>
+        b.add(new T.IcosahedronGeometry(1,1).scale(w,h,d),colour,x,y,z);
+      make(b.box,ring,oval,b.add);
+      const mesh=b.build(joint,'Armour '+slot);
+      mesh.visible=false;
+      const colors=mesh.geometry.attributes.color,indices=[[],[],[],[]];
+      for(let i=0;i<colors.count;i++){
+        const r=colors.getX(i),g=colors.getY(i),b=colors.getZ(i);
+        if(r===1&&g===0)indices[b?3:0].push(i);
+        else if(g===1&&!r&&!b)indices[1].push(i);
+        else if(b===1&&!r&&!g)indices[2].push(i);
+      }
+      pieces[slot].push({mesh,indices});
+    }
+    mount(0,head,(box,ring,oval,add)=>{
+      // Faceted cap, a swept central ridge, brass rivets and an open face.
+      ring(base,.134,.167,.21,.142,1.09,.012);
+      ring(light,.221,.085,.168,.045,1.09,.012);
+      ring(edge,.065,.215,.221,.056,1.09,.012);
+      ring(shadow,.084,.219,.22,.022,1.1,.012);
+      add(new T.TorusGeometry(.204,.033,5,18,Math.PI),shadow,0,.055,.01,0,Math.PI/2,0);
+      box(0x303747,0,.081,-.215,.285,.034,.062);
+      box(light,0,.106,-.21,.31,.021,.062);
+      box(brass,0,.082,-.249,.059,.059,.019,0,0,Math.PI/4);
+      box(base,0,.002,.169,.32,.222,.105);
+      box(shadow,0,-.099,.164,.327,.04,.123);
+      for(const s of [-1,1]){
+        box(base,s*.165,-.025,-.018,.077,.222,.21,.13,0,-s*.095);
+        box(light,s*.15,-.064,-.125,.056,.127,.032,.13,0,-s*.12);
+        oval(brass,s*.205,.005,-.036,.017,.03,.03);
+        box(light,s*.115,.058,.213,.027,.033,.018);
+      }
+    });
+    mount(1,torso,(box,ring,oval)=>{
+      ring(edge,.268,.283,.227,.44,.77);
+      ring(base,.39,.293,.275,.235,.8);
+      ring(shadow,.506,.235,.293,.073,.8);
+      ring(light,.544,.232,.242,.022,.8);
+      for(let j=0;j<3;j++){
+        const r=.232+j*.016,y=.104+.066*j;
+        ring(base,y,r,r+.014,.065,.774);
+        ring(shadow,y-.032,r+.015,r+.015,.017,.774);
+      }
+      ring(leather,.073,.24,.236,.061,.83);
+      for(const face of [-1,1]){
+        box(brass,0,.074,face*.201,.084,.059,.022);
+        for(const s of [-1,1]){
+          box(shadow,.109*s,.365,.212*face,.225,.091,.053,0,-face*s*.34,s*.42);
+          box(light,.109*s,.401,.216*face,.217,.025,.056,0,-face*s*.34,s*.42);
+          oval(brass,s*.182,.45,face*.18,.018,.018,.024);
+        }
+        box(edge,0,.355,.249*face,.108,.108,.023,0,0,Math.PI/4);
+        box(brass,0,.355,.265*face,.072,.072,.022,0,0,Math.PI/4);
+      }
+    });
+    function bracer(box,ring){
+      ring(shadow,-.168,.1,.082,.189);
+      ring(base,-.159,.094,.089,.119);
+      ring(light,-.092,.103,.103,.025);
+      ring(edge,-.234,.09,.09,.027);
+      box(brass,0,-.143,.094,.04,.04,.015,0,0,Math.PI/4);
+    }
+    mount(1,eyeTool,bracer);
+    for(const {s,arm,elbow,thigh,shin,foot} of limbs){
+      mount(1,arm,(box,ring,oval)=>{
+        oval(base,0,.026,0,.156,.134,.166);
+        ring(shadow,-.055,.153,.14,.055,1.06);
+        ring(light,-.033,.159,.16,.021,1.08);
+        ring(base,-.108,.132,.14,.055,1.04);
+        ring(edge,-.138,.141,.14,.017,1.05);
+        for(const face of [-1,1])oval(brass,s*.042,.027,face*.152,.02,.02,.02);
+      });
+      mount(1,elbow,bracer);
+      mount(2,thigh,(box,ring)=>{
+        ring(edge,-.195,.114,.101,.36,1.18);
+        for(let j=0;j<3;j++){
+          const r=.11+.008*j,y=-.309+.112*j;
+          ring(base,y,r-.006,r,.105,1.17);
+          ring(shadow,y-.047,r,r,.028,1.18);
+          ring(light,y+.035,r-.004,r-.004,.013,1.18);
+        }
+        box(brass,s*.071,-.09,.121,.032,.039,.023);
+      });
+      mount(2,shin,(box,ring,oval)=>{
+        ring(shadow,-.032,.108,.099,.136,1.11);
+        oval(base,0,.003,-.078,.112,.129,.089);
+        box(light,0,0,-.162,.085,.085,.015,0,0,Math.PI/4);
+        ring(base,-.14,.102,.092,.115,1.1);
+        ring(edge,-.181,.099,.1,.027,1.14);
+      });
+      mount(3,shin,(box,ring)=>{
+        ring(base,-.29,.106,.096,.227,1.1);
+        ring(shadow,-.208,.117,.113,.052,1.09);
+        ring(light,-.186,.116,.117,.016,1.09);
+        ring(edge,-.357,.102,.1,.033,1.12);
+        box(brass,0,-.23,.122,.049,.034,.014);
+      });
+      mount(3,foot,box=>{
+        box(edge,0,-.076,-.052,.201,.047,.326);
+        box(shadow,0,-.015,-.047,.195,.098,.3);
+        box(base,0,-.018,-.156,.201,.105,.116,-.085);
+        box(light,0,.034,-.137,.202,.018,.042);
+        box(base,0,-.01,.042,.201,.111,.112);
+      });
+    }
+    return function sync(items){
+      for(let i=0;i<pieces.length;i++){
+        const tier=items?.[i]?.tier??-1;
+        if(current[i]===tier)continue;
+        current[i]=tier;
+        for(const {mesh,indices} of pieces[i]){
+          mesh.visible=tier>=0;
+          if(!mesh.visible)continue;
+          const colors=mesh.geometry.attributes.color;
+          indices.forEach((vertices,k)=>{
+            const c=palettes[tier][k];
+            for(const j of vertices)colors.setXYZ(j,c.r,c.g,c.b);
+          });
+          colors.needsUpdate=true;
+        }
+      }
+    };
+  };
+})(Enoch);
+
+;
 // Joint pivots are in metres. Forward is local -Z.
 (function(W){
   const T=THREE, {sin,cos,PI,max,min}=Math;
+  W.balloonModel=function(){
+    const model=new T.Group(),b=W.sceneryBatch();
+    const skin=new T.SphereGeometry(1,22,16);
+    const pos=skin.attributes.position;
+    for(let i=0;i<pos.count;i++){
+      const y=pos.getY(i),r=.32*(1+.19*y);
+      pos.setXYZ(i,pos.getX(i)*r,.43*y,pos.getZ(i)*r);
+    }
+    b.add(skin,0xec2841,0,0,0);
+    b.add(new T.CylinderGeometry(.018,.055,.09,9),0xcb192e,0,-.459,0);
+    b.add(new T.CylinderGeometry(.035,.035,.034,9),0xffc04a,0,-.43,0);
+    b.add(new T.SphereGeometry(1,10,8).scale(.042,.083,.016),0xffd4c8,-.145,.193,.265,-.28,-.45,-.42);
+    b.build(model,'Balloon silk');
+    return model;
+  };
   function hiker(scene,orchard,eating,vitals,heldFungus,camera){
     const {held,heldMushroom}=orchard;
     const group=(parent,x=0,y=0,z=0)=>{
@@ -1490,7 +1789,7 @@
     box(torso,sand,0,.058,-.153,.075,.045,.016);
     box(torso,ink,0,.284,-.155,.016,.391,.025);
     tube(torso,skin,0,.57,0,.093,.107,.15);
-    ball(torso,jacket,0,.495,.111,.215,.115,.149);
+    const hood=ball(torso,jacket,0,.495,.111,.215,.115,.149);
     tube(torso,gold,0,.536,0,.151,.123,.11,.87);
     const head=group(torso,0,.768,-.028);
     head.name='Head';
@@ -1586,19 +1885,32 @@
       }
       limbs.push({s,thigh,shin,foot,arm,elbow,wing,feathers});
     }
-    const plates=[[],[],[],[]];
-    const metal=plates.map(()=>shade(0xc9d1d4));
-    plates[0].push(ball(head,metal[0],0,.158,0,.207,.197,.211),
-      tube(head,metal[0],0,.102,0,.224,.232,.057));
-    plates[1].push(tube(torso,metal[1],0,.282,0,.306,.218,.372,.72));
-    for(const {s,thigh,shin,foot} of limbs){
-      plates[1].push(ball(torso,metal[1],s*.276,.468,0,.144,.113,.14));
-      plates[2].push(tube(thigh,metal[2],0,-.21,0,.125,.103,.326,1.1),
-        ball(shin,metal[2],0,0,-.05,.103,.11,.098));
-      plates[3].push(tube(shin,metal[3],0,-.287,0,.105,.094,.206),
-        box(foot,metal[3],0,-.015,-.056,.19,.127,.313));
-    }
-    plates.forEach((parts,i)=>parts.forEach(part=>{part.name='Armour '+i;part.visible=false}));
+    const balloons=limbs.map(({s,elbow})=>{
+      const anchor=group(root),silk=W.balloonModel(),up=new T.Vector3(0,1,0);
+      const cord=tube(anchor,cream,0,0,0,.008,.008,1);
+      anchor.name=s<0?'Left balloon':'Right balloon';anchor.visible=false;
+      anchor.add(silk);
+      const end=new T.Vector3();
+      return (on,time)=>{
+        anchor.visible=!!on;
+        if(!on)return;
+        // Track the wrist after each pose. Keep the balloon upright as
+        // the arm swings and leave the centre of the camera clear.
+        if(vitals.small||vitals.lion)anchor.position.set(.29*s,.63,0);
+        else if(vitals.winged||vitals.feathered)anchor.position.set(.48*s,1.26,0);
+        else{
+          anchor.position.set(0,-.28,0);
+          root.worldToLocal(elbow.localToWorld(anchor.position));
+        }
+        const side=.83+.085*sin(2.35*time+s);
+        silk.position.set(s*side,(vitals.small||vitals.lion?2:2.57)+.065*sin(3.13*time+s),.13+.085*cos(2*time));
+        silk.position.sub(anchor.position);
+        end.copy(silk.position);end.y-=.46;
+        cord.position.copy(end).multiplyScalar(.5);
+        cord.scale.y=end.length();
+        cord.quaternion.setFromUnitVectors(up,end.normalize());
+      };
+    });
     const hand=limbs[1];
     const bird=W.chicken(root),lion=W.lion(root);
     const stone=part(hand.elbow,new T.DodecahedronGeometry(1),shade(0x8b949b),.012,-.385,.032,.118,.091,.15);
@@ -1610,6 +1922,7 @@
     tool.scale.setScalar(.74);
     if(camera){camera.add(tool);scene.add(camera)}
     const eyeStone=tool.children.at(-1);
+    const armour=W.armour(head,torso,limbs,group(tool));
     let gear,eyeGear,model;
     stone.name='Held stone';stone.visible=false;
     // Keep equipped items attached to the moving feathers while the
@@ -1663,19 +1976,23 @@
       new T.MeshBasicMaterial({color:0x83eaff,transparent:true,opacity:.25,side:T.DoubleSide,depthWrite:false}));
     ward.name='Block';ward.rotation.y=Math.PI;ward.position.y=1.05;root.add(ward);ward.visible=false;
     const lookPitch=new T.Quaternion(),right=new T.Vector3(1,0,0);
-    let stride=0,weight=0,heading=0,stroke=0;
-    function update(p,dir,dt,travel,airborne,firstPerson,yaw,aiming,flying,pitch,swimming,equipped,swing=0,guard=false){
+    const motion=W.motion(hips,torso,head,limbs);
+    let stride=0,weight=0,heading=0,stroke=0,wasSwimming=false;
+    function update(...args){
+      pose(...args);
+      for(let i=0;i<balloons.length;i++)balloons[i](vitals.balloons?.[i],W.uniforms.seconds.value);
+    }
+    function pose(p,dir,dt,travel,airborne,firstPerson,yaw,aiming,flying,pitch,swimming,equipped,progress=1,guard=false,vy=0){
+      const swing=Math.sin(PI*progress);
       spread(vitals.mold);ward.visible=guard;
-      for(let i=0;i<plates.length;i++){
-        const item=vitals.armour?.[i];
-        if(item)metal[i].color.set(W.armourColours[item.tier]);
-        for(const part of plates[i])part.visible=!!item;
-      }
+      armour(vitals.armour);
+      hood.visible=!vitals.armour?.[1];
       root.position.copy(p);
       root.visible=!firstPerson;
       // Keep the bedroll clear of the swimmer’s face in third person.
       pack.visible=straps.visible=!!vitals.backpack;
       hat.visible=wearHat&&!vitals.armour?.[0];
+      crop.visible=!wearHat&&!vitals.armour?.[0];
       pack.scale.setScalar(swimming?.77:1);
       mildew.position.z=pack.visible?.24:-.056;
       lion.root.visible=vitals.lion;
@@ -1705,8 +2022,12 @@
         eyeStone.visible=stone.visible;
         if(eyeGear)eyeGear.visible=armed;
         const side=Math.min(camera.aspect,1.08);
-        tool.position.set(.055+side*(.225-.13*swing),-.345+.08*swing,-.15-.14*swing);
-        tool.rotation.set(2.15+.12*swing,0,-.2);
+        const load=T.MathUtils.smoothstep(progress,0,.28)*(1-T.MathUtils.smoothstep(progress,.28,.55));
+        const hit=T.MathUtils.smoothstep(progress,.27,.55)*(1-T.MathUtils.smoothstep(progress,.59,1));
+        tool.position.set(.055+side*(.225-.153*hit+.013*weight*sin(stride)),
+          -.345+.105*load+.017*weight*cos(2*stride),-.15-.21*hit);
+        tool.rotation.set(2.15+.36*load-.36*hit,.08*load+.14*hit,-.2-.18*load+.15*hit);
+        if(eyeGear)eyeGear.rotation.x=1+.19*load-.47*hit;
       }
       if(!eating.meal&&item&&!stone.visible)orchard.showMeal(item);
       heldFungus.visible=item?.kind==='woods';
@@ -1756,8 +2077,11 @@
       root.rotation.y=heading;
       if(wings.visible)wings.rotation.y=feeding?0:vitals.wingYaw-heading;
       if(bird.root.visible||vitals.lion)return;
-      const running=dt>0&&travel>5*dt;
-      stride+=travel*(running?2.22:2.46);
+      const speed=dt>0?travel/dt:0;
+      // Advance each step by the distance used for the corresponding footfall.
+      if(!airborne&&!swimming)stride=(stride+PI*travel/(speed>5?1.84:1.42))%(2*PI);
+      if(wasSwimming!==swimming){motion.reset();wasSwimming=swimming}
+      if(gear&&swimming)gear.rotation.x=.22;
       weight=T.MathUtils.damp(weight,moving&&travel>0?1:0,10,dt);
       if(swimming){
         // Tread in place, then lean into alternating arm pulls and flutter kicks.
@@ -1782,53 +2106,20 @@
         }
         return;
       }
-      torso.rotation.z=0;
-      const step=airborne?0:weight;
-      const floor=root.parent.name==='Underground'?()=>0:W.ground;
-      const ground=floor(p.x,p.z);
-      const rise=airborne?0:floor(p.x-.35*sin(heading),p.z-.35*cos(heading))-ground;
-      torso.rotation.x=-.095*weight-T.MathUtils.clamp(rise,-.04,.22);
-      torso.rotation.y=(running?.095:.059)*cos(stride)*step;
-      head.rotation.set(-torso.rotation.x*.6,-torso.rotation.y*.7,0);
-      hips.position.y=.884-(running?.038:.019)*step*cos(stride*2)-min(.16,Math.abs(rise)*.32);
-      for(const {s,thigh,shin,foot,arm,elbow} of limbs){
-        const phase=stride+(s<0?PI:0);
-        const reach=airborne?.2*s:.3*step*sin(phase);
-        const lateral=.115*s;
-        const x=p.x+lateral*cos(heading)-reach*sin(heading);
-        const z=p.z-lateral*sin(heading)-reach*cos(heading);
-        const lift=airborne?(s>0?.22:.12):floor(x,z)-ground+(running?.145:.094)*step*max(0,cos(phase));
-        const drop=max(.17,hips.position.y-.102-lift);
-        const bend=Math.acos(T.MathUtils.clamp(Math.hypot(drop,reach)/.793,.06,1));
-        thigh.rotation.x=Math.atan2(reach,drop)+bend;
-        shin.rotation.x=-2*bend;
-        foot.rotation.x=-thigh.rotation.x-shin.rotation.x+T.MathUtils.clamp(rise*1.8,-.56,.56);
-        arm.rotation.x=airborne?-.35:-(running?.54:.32)*step*sin(phase)-.12;
-        arm.rotation.z=s*(airborne?.81:.126);
-        elbow.rotation.x=.25+.35*weight;
-      }
-      if(guard){
-        for(const {arm,elbow,s} of limbs){arm.rotation.set(1.45,0,s*.32);elbow.rotation.set(1.2,0,0)}
-      }else if(swinging){
-        // Lead with the shoulder and extend the elbow into the strike.
-        hand.arm.rotation.set(.38+1.34*swing,-.32+.65*swing,.33-.26*swing,'YXZ');
-        hand.elbow.rotation.x=1.23-1.16*swing;
-      }else if(item){
-        const lift=item.lift||0;
-        hand.arm.rotation.set(.47+.62*lift,-.36+.81*lift,.18*(1-lift),'YXZ');
-        hand.elbow.rotation.x=1.47+.56*lift;
-        head.rotation.x-=.12*lift;
-      }
+      const floor=root.parent.userData.floor||W.ground;
+      motion.animate({dt,time,dir,heading,weight,stride,speed,airborne,vy,floor,p,item,
+        gear:armed?gear:null,progress,guard,wings:wings.visible||normalWings.visible});
     }
     function fall(velocity,spin=0){
       ward.visible=false;
+      for(const balloon of balloons)balloon(false);
       if(gear)gear.visible=false;
       tool.visible=stone.visible=heldFungus.visible=false;
       orchard.showMeal(null);
       return W.ragdoll({root,hips,torso,head,pack,limbs,bird:vitals.lion?lion.root:bird.root},velocity,spin);
     }
     function reset(){
-      stride=weight=heading=stroke=0;
+      stride=weight=heading=stroke=0;motion.reset();
       root.rotation.set(0,0,0);
       for(const {arm} of limbs)arm.rotation.set(0,0,0);
     }
@@ -1858,7 +2149,7 @@
 
 ;
 (function(W){
-  W.mouse=function(canvas,look,settings,useItem){
+  W.mouse=function(canvas,look,settings,useItem,quickMove){
     const controls=settings.controls;
     let dragging=false,clickDistance=Infinity;
     const mask=button=>[1,4,2][button];
@@ -1899,6 +2190,10 @@
     canvas.addEventListener('contextmenu',e=>e.preventDefault());
     canvas.addEventListener('pointerdown',e=>{
       if(settings.paused||e.pointerType!=='mouse')return;
+      if(e.button===2&&e.shiftKey&&pointing){
+        const index=[...document.querySelectorAll('#hotbar button')].findIndex(b=>b.offsetWidth&&b.classList.contains('hovered'));
+        if(index>=0){e.preventDefault();quickMove(index);return}
+      }
       if(e.button===0&&pointing){
         for(const button of menus)if(button.classList.contains('hovered')&&button.offsetWidth){
           button.click();
@@ -2427,6 +2722,7 @@
       display();
     }
     function land(speed,depth=0){
+      if(this.balloons.some(Boolean))return;
       // Convert vertical impact energy to an equivalent drop in metres.
       // A deep landing softens a fall, but an extreme impact is still fatal.
       const drop=Math.max(0,speed)**2/(2*9.81);
@@ -2456,7 +2752,7 @@
         targets[name]=Math.min(100,Math.max(name==='health'?1:0,Math.round(value)));
         display();
       },
-      armour:[],get protection(){return this.armour.reduce((sum,item)=>sum+(item?4*(1+item.tier):0),0)},
+      balloons:[],armour:[],get protection(){return this.armour.reduce((sum,item)=>sum+(item?4*(1+item.tier):0),0)},
       hit(damage){
         if(god)return 0;
         const loss=Math.max(1,Math.round(damage*(1-this.protection/100)));
@@ -2866,6 +3162,7 @@
       entry('lead','Leaf lead',()=>({kind:'tool',type:'lead',tier:13}));
       entry('rock','Rock',()=>({kind:'rock'}));
       entry('watch','Pocket watch',()=>({kind:'tool',type:'watch',tier:0}));
+      entry('balloon','Balloon',()=>({kind:'accessory',type:'balloon',tier:0}));
       entry('backpack','Leather backpack',()=>({kind:'accessory',type:'backpack',tier:9}));
       section('Food');
       entry('apple','Apple',t=>({size:1.18,bites:4,storedAt:t,rotsAt:t+900}));
@@ -2896,7 +3193,7 @@
     let equipped=null;
     const now=()=>W.uniforms.seconds.value;
     const point=new THREE.Vector3();
-    let selected=0,atCounter=false;
+    let selected=0,atCounter=false,swapping=false,dragging=null;
     const names={golden:'Golden mushroom',mane:"Lion's mane",woods:'Chicken of the woods',rock:'Rock'};
     const goldenCount=()=>items.reduce((n,item)=>n+(item?.kind==='golden'?1:0),0);
     function trade(){
@@ -2932,6 +3229,7 @@
     const toggle=byId('craftToggle'),panel=byId('craft');
     const itemToggle=byId('itemToggle'),catalog=byId('catalog');
     function craft(on,stove=false,itemsOpen=false){
+      if(swapping)select(selected);
       const god=W.mode==='god';
       itemToggle.hidden=!god;
       catalog.hidden=!god||!itemsOpen;
@@ -2956,27 +3254,51 @@
       return item&&worn.includes(item)?items.length+worn.indexOf(item):items.indexOf(item||null);
     }
     function fits(item,i){
+      if(item?.type==='balloon')return i===2||i===3;
       return i<6?item?.type==='watch':i===6?item?.type==='backpack':item?.type===W.armourTypes[i-7];
     }
-    function wear(i){
+    function wear(i,src=worn[i]?-1:selected){
       // Removing a pack must leave room for everything, including the pack.
-      if(i===6&&worn[i]){
+      const removing=src<0;
+      if(removing&&!worn[i])return;
+      if(!removing&&!fits(items[src],i))return;
+      if(i===6&&removing){
         if(items.filter(Boolean).length>=base)return;
         for(const extra of items.splice(base))if(extra)items[items.indexOf(null)]=extra;
         buttons.length=base;
       }
-      const src=worn[i]?items.indexOf(null):selected;
-      if(src<0||(!worn[i]&&!fits(items[src],i)))return;
+      if(removing)src=items.indexOf(null);
+      if(src<0)return;
       [worn[i],items[src]]=[items[src],worn[i]];
-      if(i===6&&worn[i])items.push(...Array(6).fill(null));
+      if(i===6&&worn[i]&&items.length===base)items.push(...Array(6).fill(null));
       selected=src;
       render();
+    }
+    function quickMove(i){
+      if(settings.paused||vitals?.dead||!items[i])return;
+      const matching=worn.findIndex((piece,index)=>!piece&&fits(items[i],index));
+      if(matching>=0){wear(matching,i);return}
+      if(items[i].type==='balloon')return;
+      const bar=i<hotbar.length;
+      const dest=items.findIndex((item,index)=>!item&&(index<hotbar.length)!==bar);
+      if(dest<0)return;
+      items[dest]=items[i];items[i]=null;
+      if(bar&&equipped===items[dest])equipped=null;
+      selected=dest;render();
+    }
+    function shortcut(button,moveItem,item=null){
+      button.onpointerdown=e=>{
+        if(e.pointerType==='mouse'&&e.button===0)dragging=item;
+        if(e.button!==2||!e.shiftKey)return;
+        e.preventDefault();moveItem?.();
+      };
     }
     function gear(){
       const accessories=byId('accessories'),armour=byId('armour');
       accessories.replaceChildren();armour.replaceChildren();
       vitals.armour=worn.slice(7);
       vitals.backpack=!!worn[6];
+      vitals.balloons=[worn[2]?.type==='balloon',worn[3]?.type==='balloon'];
       byId('defence').textContent=vitals.protection+'%';
       worn.forEach((item,i)=>{
         const button=document.createElement('button');
@@ -2991,11 +3313,15 @@
           button.disabled=true;button.title='Free space before removing the backpack';
         }
         button.onclick=()=>wear(i);
+        if(item)shortcut(button,()=>wear(i));
         (i<7?accessories:armour).append(button);
       });
     }
     let drawCatalog;
     if(work){
+      for(const id of ['inventory','hotbar'])byId(id).oncontextmenu=e=>{
+        if(e.shiftKey)e.preventDefault();
+      };
       drawCatalog=W.catalog(catalog,work,showIcon,item=>{
         const i=items.indexOf(null);
         if(i<0||W.mode!=='god')return -1;
@@ -3067,6 +3393,7 @@
     function refreshHold(){
       hold.disabled=!items[selected];
       byId('drop').disabled=hold.disabled;
+      if(items[selected]?.type==='balloon')hold.disabled=!worn.some((piece,i)=>!piece&&fits(items[selected],i));
       byId('throw').hidden=hold.disabled||!!items[selected]?.kind;
       hold.textContent=['accessory','armour'].includes(items[selected]?.kind)?'Wear':equipped&&equipped===items[selected]?'Put away':'Hold';
     }
@@ -3126,11 +3453,14 @@
       if(pick.ariaLabel!==description)pick.ariaLabel=description;
       if(camera)place(target,camera);
     }
-    function select(i){
-      selected=i;
+    function select(i,arm=false){
+      selected=i;swapping=arm;
       refreshHold();
       if(work)gear();
-      buttons.forEach((slot,j)=>slot.setAttribute('aria-pressed',j===i));
+      buttons.forEach((slot,j)=>{
+        slot.setAttribute('aria-pressed',j===i);
+        slot.setAttribute('data-swapping',arm&&j===i);
+      });
     }
     function ageIcon(icon,item,time){
       if(item.kind==='mane')icon.classList.toggle('spoiled',!!item.moldy);
@@ -3156,13 +3486,14 @@
       ageIcon(icon,item,now());
       slot.append(icon);
     }
-    function move(i){
-      if(selected<0||selected===i)return;
-      [items[selected],items[i]]=[items[i],items[selected]];
+    function move(i,from=selected){
+      if(from<0||from===i||!items[from])return;
+      [items[from],items[i]]=[items[i],items[from]];
       selected=i;
       render();
     }
     function render(){
+      dragging=null;
       slots.replaceChildren();quick.replaceChildren();
       count();
       items.forEach((item,i)=>{
@@ -3174,7 +3505,19 @@
           slot.disabled=false;
           slot.setAttribute('aria-label','Move here, '+(bar?'hotbar ':'backpack ')+(bar?i+1:i+1-hotbar.length));
         }
-        slot.onclick=()=>item?select(i):move(i);
+        // Automatic highlights after a pickup never start a swap.
+        slot.onclick=()=>{
+          if(!item||(swapping&&selected!==i))move(i);
+          else select(i,!swapping);
+        };
+        // Mouse drags can end on another button. Touch keeps native
+        // scrolling and swaps items with two taps.
+        shortcut(slot,item?()=>quickMove(i):null,item);
+        slot.onpointerup=e=>{
+          if(e.pointerType!=='mouse'||e.button!==0||!dragging)return;
+          const from=items.indexOf(dragging);dragging=null;
+          if(from!==i)move(i,from);
+        };
         buttons[i]=slot;
         (bar?quick:slots).append(slot);
       });
@@ -3183,7 +3526,10 @@
     }
     function equip(i){
       if(['accessory','armour'].includes(items[i]?.kind)){
-        selected=i;wear(items[i].type==='backpack'?6:7+W.armourTypes.indexOf(items[i].type));return;
+        const slot=worn.findIndex((piece,j)=>!piece&&fits(items[i],j));
+        if(slot>=0)wear(slot,i);
+        else if(items[i].kind==='armour')wear(7+W.armourTypes.indexOf(items[i].type),i);
+        return;
       }
       equipped=equipped===items[i]?null:items[i];
       selected=i;
@@ -3206,6 +3552,7 @@
     }
     hotbar.forEach((slot,i)=>{
       slot.onclick=()=>{slot.blur();useSlot(i)};
+      shortcut(slot,()=>quickMove(i));
     });
     count();
     discard.onclick=()=>{
@@ -3214,7 +3561,7 @@
       render();
     };
     hold.onclick=()=>equip(selected);
-    return {take,drop,update,close,useSlot,useHeld,get equipped(){return equipped},get hasWatch(){return worn.some(t=>t?.type==='watch')}};
+    return {take,drop,update,close,useSlot,useHeld,quickMove,get equipped(){return equipped},get hasWatch(){return worn.some(t=>t?.type==='watch')}};
   };
 })(Enoch);
 
@@ -4361,7 +4708,7 @@ Enoch.samples={
       side=3-side;
       const pitch=(side===1?.97:1.04)*(small?1.22:1);
       if(swimming)play('splash'+side,.28,pitch);
-      else play((wet?'wet':'step')+side,small?.10:sprint?.22:.115,pitch);
+      else play((wet?'wet':'step')+side,sprint?(small?.10:.22):(small?.05:.0575),pitch);
     }
     return {
       setVolume(value){volume=value;sync()},
@@ -4658,11 +5005,13 @@ Enoch.samples={
 
 ;
 (function(W){
-  const T=THREE,materials=['Wood','Stone','Iron','Diamond','Core','Wool','Milk','Egg','Steak','Leather','Lamb','Feathers','Chicken','Leaves'];
-  const tones=['#dfa264','#98abbc','#e6e8ee','#59eedd','#ffe6aa','#fff8db','#c8edff','#ffdc8f','#e46e61','#c7854b','#eb9778','#d5e8ff','#ffc29a','#94ce61'];
+  const T=THREE,materials=['Wood','Stone','Iron','Diamond','Core','Wool','Milk','Egg','Steak','Leather','Lamb','Feathers','Chicken','Leaves','Coal'];
+  const tones=['#dfa264','#98abbc','#e6e8ee','#59eedd','#ffe6aa','#fff8db','#c8edff','#ffdc8f','#e46e61','#c7854b','#eb9778','#d5e8ff','#ffc29a','#94ce61','#585667'];
   W.armourTypes=['helmet','chestplate','leggings','boots'];
   W.armourColours=tones;
   const pictures={
+    balloon:'M16 2C2 2 4 19 15 22L13 25H19L17 22C28 19 30 2 16 2ZM16 25Q21 28 15 31M11 11Q11 7 15 6',
+    coal:'M2 21 6 9 15 4 24 7 30 20 23 27 10 28ZM6 9 13 14 24 7M13 14 10 28M13 14 23 27',
     leaves:'M5 26Q-1 8 27 4Q31 29 8 26L3 30ZM6 26 22 10M13 19V12M15 17H22',
     hoe:'M11 4 28 15 25 19 17 14 12 20 6 15Z',
     lead:'M13 3C-2 3-1 25 13 25C27 25 29 5 13 3M13 8C22 8 21 20 13 20C4 20 5 8 13 8M20 21Q26 21 26 30L30 29Q30 20 23 17Z',
@@ -4696,13 +5045,13 @@ Enoch.samples={
   };
   function icon(type,tier){
     const handle=type==='hoe'||type==='axe'||type==='pickaxe'||type==='sword'||type==='shovel';
-    return '<svg viewBox="0 0 32 32" width="34" height="34" fill="'+tones[tier]+'" stroke="#3b3029" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">'+
+    return '<svg viewBox="0 0 32 32" width="34" height="34" fill="'+(type==='balloon'?'#ff535e':tones[tier])+'" stroke="#3b3029" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">'+
       (handle?'<path fill="#c98751" d="M3 26 18 8 22 11 7 30Z"/>':'')+
       '<path d="'+pictures[type]+'"/></svg>';
   }
   W.materials=materials;
   W.tools=['pickaxe','axe','sword','shovel','hoe'];
-  W.toolName=item=>item.type==='lead'?'Leaf lead':item.type==='backpack'?'Leather backpack':item.type==='watch'?'Pocket watch':materials[item.tier]+' '+item.type;
+  W.toolName=item=>item.type==='balloon'?'Balloon':item.type==='lead'?'Leaf lead':item.type==='backpack'?'Leather backpack':item.type==='watch'?'Pocket watch':materials[item.tier]+' '+item.type;
   W.toolIcon=item=>icon(item.type,item.tier);
   W.toolModel=function(item){
     const b=W.sceneryBatch(),color=tones[item.tier],group=new T.Group();
@@ -4852,8 +5201,11 @@ Enoch.samples={
       const lead=bag.tool('lead');
       action('craft-lead','lead',13,'Leaf lead',lead?'Already crafted':'Hold to lead an animal',lead?[]:leaves,
         !lead&&bag.slot('lead')>=0,()=>bag.give({kind:'tool',type:'lead',tier:13}));
+      const balloon=bag.tool('balloon'),fabric=materials.map(name=>name==='Wool'||name==='Leather'?1:0);
+      action('craft-balloon','balloon',0,'Balloon',balloon?'Already crafted':'Wear to cancel fall damage',balloon?[]:fabric,
+        !balloon&&bag.slot('balloon')>=0,()=>bag.give({kind:'accessory',type:'balloon',tier:0}));
       furnish('bed','Bed',[3,0,0,0,0,2],'Sleep until morning');
-      furnish('stove','Stone stove',[1,8],'Wood-fired cooking');
+      furnish('stove','Stone stove',[1,8],'Cook with coal or wood');
       const pack=bag.tool('backpack'),cost=materials.map(name=>name==='Leather'?2:0);
       action('craft-backpack','backpack',9,'Leather backpack',pack?'Already crafted':'6 extra slots',pack?[]:cost,
         !pack&&bag.slot('backpack')>=0,()=>bag.give({kind:'accessory',type:'backpack',tier:9}));
@@ -4865,13 +5217,17 @@ Enoch.samples={
         action('meal','egg',7,dish.name,done?'Eat at the stove':'Cooking…',[],false,()=>false);
         return;
       }
-      const recipe=(id,name,food,cost,ingredient=7)=>action(id,materials[ingredient].toLowerCase(),ingredient,name,'Restores '+food+' hunger',cost,stoveReach,()=>{
-        if(!stoveReach||dish)return false;
-        dish={name,food,ready:W.uniforms.seconds.value+5};
-        camp.stove.getObjectByName('Fire').visible=true;
-        document.getElementById('closeInventory').click();
-        return true;
-      });
+      const recipe=(id,name,food,cost,ingredient=7)=>{
+        // Burn coal before spending building wood. Show the actual cost.
+        if(amount(14)>0){cost[0]=0;cost[14]=1}
+        action(id,materials[ingredient].toLowerCase(),ingredient,name,'Restores '+food+' hunger',cost,stoveReach,()=>{
+          if(!stoveReach||dish)return false;
+          dish={name,food,ready:W.uniforms.seconds.value+5};
+          camp.stove.getObjectByName('Fire').visible=true;
+          document.getElementById('closeInventory').click();
+          return true;
+        });
+      };
       recipe('cook-egg','Fried egg',25,[1,0,0,0,0,0,0,1]);
       recipe('cook-milk','Warm milk',15,[1,0,0,0,0,0,1],6);
       recipe('cook-omelette','Omelette',50,[1,0,0,0,0,0,1,1]);
@@ -4900,7 +5256,7 @@ Enoch.samples={
         const slot=bag.slot(type),owned=bag.tool(type)?.tier>=tier;
         const item={kind:'tool',type,tier};
         const cost=[1,0,0,0];cost[tier]=2;
-        const detail={hoe:'Gather leaves from trees',shovel:'Dig planting holes',pickaxe:'Mine '+['stone','iron','diamond','all veins'][tier],
+        const detail={hoe:'Gather leaves from trees',shovel:'Dig planting holes',pickaxe:'Mine '+['stone or coal','iron','diamond','all veins'][tier],
           axe:[5,4,2,1][tier]+' '+(tier===3?'hit':'hits')+' per tree',sword:[12,20,32,48][tier]+' damage'}[type];
         action('craft-'+type,type,tier,W.toolName(item),owned?'Already crafted':slot<0?'Free a slot first':detail,
           owned?[]:cost,!owned&&slot>=0,()=>reach&&bag.give(item));
@@ -4920,7 +5276,7 @@ Enoch.samples={
       for(const type of W.armourTypes){
         const item={kind:'armour',type,tier},owned=bag.tool(type)?.tier>=tier;
         const cost=[0,0,0,0];cost[tier]=2;
-        action('craft-'+type,type,tier,W.toolName(item),owned?'Already crafted':4*(tier+1)+'% spider protection',
+        action('craft-'+type,type,tier,W.toolName(item),owned?'Already crafted':4*(tier+1)+'% monster protection',
           owned?[]:cost,!owned&&bag.slot(type)>=0,()=>reach&&bag.give(item));
       }
     }
@@ -5117,6 +5473,154 @@ Enoch.samples={
 })(Enoch);
 
 ;
+// One crystal guardian in each hall. Leaving the mine ends the encounter.
+(function(W){
+  const T=THREE,{PI,sin,cos,hypot}=Math;
+  const gems=[0x62c7e4,0x72dfb5,0xbe8eff,0xff9650];
+  function guardian(mine,level,spacing,drop){
+    const root=new T.Group(),body=new T.Group(),b=W.sceneryBatch(),glow=W.sceneryBatch();
+    root.name='Crystal guardian';root.add(body);mine.add(root);
+    const tint=gems[level],size=.9+level*.12;
+    const shadow=new T.Mesh(new T.CircleGeometry(.88,20),
+      new T.MeshBasicMaterial({color:0x14101b,transparent:true,opacity:.56}));
+    shadow.rotation.x=-PI/2;shadow.position.y=.02;root.add(shadow);
+    function rock(batch,color,x,y,z,w,h,d,a=0){
+      batch.add(new T.DodecahedronGeometry(1).scale(w,h,d),color,x,y,z,.1,a,.09);
+    }
+    rock(b,0x474054,0,.86,0,.48,.42,.39);
+    rock(b,0x716781,0,1.36,0,.78,.63,.5);
+    rock(b,0x302c3d,0,1.54,.23,.55,.39,.37);
+    rock(b,0x847785,0,1.98,.09,.56,.51,.51);
+    b.box(0x211e29,0,1.99,.544,.76,.25,.13);
+    glow.add(new T.OctahedronGeometry(1).scale(.21,.34,.15),tint,0,1.37,.56);
+    const limbs=[];
+    for(const side of [-1,1]){
+      glow.box(tint,side*.18,1.99,.618,.24,.07,.04,0,0,side*.2);
+      for(let i=0;i<3;i++){
+        const h=.29+.13*((i+1)%3);
+        glow.add(new T.OctahedronGeometry(1).scale(.14,h,.14),tint,side*(.46+i*.16),1.9-i*.12,-.16,-.44,0,-side*(.3+i*.31));
+      }
+      const arm=new T.Group(),leg=new T.Group(),a=W.sceneryBatch(),l=W.sceneryBatch();
+      arm.position.set(side*.71,1.56,0);leg.position.set(side*.31,.84,0);
+      body.add(arm);root.add(leg);
+      rock(a,0x80778e,0,0,0,.39,.4,.42);
+      rock(a,0x393547,side*.07,-.4,0,.25,.35,.27);
+      rock(a,0x675e77,side*.11,-.79,.11,.38,.49,.42);
+      a.box(tint,side*.11,-.61,.13,.59,.085,.63);
+      a.build(arm,'Stone fist');
+      rock(l,0x393547,0,-.21,0,.26,.38,.24);
+      rock(l,0x655f71,0,-.56,.07,.31,.34,.43);
+      l.build(leg,'Stone foot');
+      limbs.push({leg,arm,side});
+    }
+    const shell=b.build(body,'Rock plates');glow.build(body,'Crystal heart',false);
+    const ring=new T.Mesh(new T.RingGeometry(1.93,2.08,48),new T.MeshBasicMaterial({
+      color:0xff4826,side:T.DoubleSide,transparent:true,opacity:.89,depthWrite:false}));
+    ring.rotation.x=-PI/2;ring.position.y=.04;root.add(ring);
+    const home=new T.Vector3(level%2?-2.45:2.45,-level*drop,-level*spacing-2.8);
+    const stats=root.userData={level:level+1,maxHealth:[18,40,72,112][level],damage:[5,10,16,24][level]};
+    return {root,body,limbs,shell,ring,stats,home,size,center:-level*spacing,speed:1.65+level*.44};
+  }
+
+  W.mineEnemies=function(mine,sound,vitals,levels,spacing,drop){
+    const foes=Array.from({length:levels},(_,i)=>guardian(mine,i,spacing,drop));
+    const bar=document.getElementById('boss'),title=bar.querySelector('b'),meter=bar.querySelector('progress');
+    const original={name:title.textContent,label:meter.getAttribute('aria-label'),max:meter.max};
+    let current=null;
+    function show(foe){
+      if(current===foe)return;
+      current=foe;bar.hidden=!foe;
+      if(!foe)return;
+      title.textContent='Crystal guardian  ·  Level '+foe.stats.level;
+      meter.setAttribute('aria-label','Guardian health');
+      meter.max=foe.stats.maxHealth;meter.value=foe.stats.health;
+    }
+    function start(){
+      for(const f of foes){
+        f.stats.health=f.stats.maxHealth;
+        f.root.position.copy(f.home);f.root.scale.setScalar(f.size);
+        f.root.rotation.y=0;f.root.visible=true;f.ring.visible=false;
+        f.phase='pursue';f.timer=f.flash=f.step=0;
+        f.body.rotation.set(0,0,0);f.body.position.y=0;
+        f.shell.material.emissive.setHex(0);
+        for(const {leg,arm} of f.limbs)leg.rotation.x=arm.rotation.x=0;
+      }
+    }
+    function leave(){
+      show(null);
+      title.textContent=original.name;meter.max=original.max;meter.setAttribute('aria-label',original.label);
+      for(const f of foes)f.root.visible=false;
+    }
+    function strike(p,yaw,item){
+      const f=current;
+      if(!f)return false;
+      const q=f.root.position,dx=q.x-p.x,dz=q.z-p.z,d=hypot(dx,dz);
+      const sword=item.type==='sword';
+      if(d>(sword?3.55:2.8)||-sin(yaw)*dx-cos(yaw)*dz<.15*d)return false;
+      const damage=sword?[12,20,32,48][item.tier]:item.type==='axe'?7+3*item.tier:4;
+      meter.value=f.stats.health=Math.max(0,f.stats.health-damage);
+      f.flash=.18;
+      if(!f.stats.health){
+        f.ring.visible=false;f.timer=0;show(null);sound.crash();
+      }
+      return true;
+    }
+    function update(dt,p,now,guard,yaw,veins){
+      let nearby=null;
+      for(const f of foes){
+        const {root,body,stats,ring}=f,q=root.position;
+        if(!root.visible)continue;
+        f.flash=Math.max(0,f.flash-dt);
+        f.shell.material.emissive.setHex(f.flash?0xda3432:0);
+        if(!stats.health){
+          f.timer+=dt;
+          body.rotation.x=-Math.min(1.45,f.timer*3);
+          root.scale.y=f.size*Math.max(.01,1-f.timer*1.55);
+          if(f.timer>=.65)root.visible=false;
+          continue;
+        }
+        if(Math.abs(p.z-f.center)>13){
+          f.phase='pursue';f.timer=0;ring.visible=false;continue;
+        }
+        const dx=p.x-q.x,dz=p.z-q.z,d=hypot(dx,dz);
+        let swing=0,lift=0;
+        if(d<10.8)nearby=f;
+        f.timer-=dt;
+        if(f.phase==='pursue'){
+          root.rotation.y=Math.atan2(dx,dz);
+          if(d>1.52*f.size&&d<10.8){
+            const pace=Math.min(f.speed*dt,d-1.52*f.size);
+            const x=q.x+pace*dx/d,z=q.z+pace*dz/d;
+            if(hypot(x,z-f.center)<9.45&&!veins.some(n=>n.mesh.visible&&hypot(x-n.mesh.position.x,z-n.mesh.position.z)<1.36)){
+              q.x=x;q.z=z;f.step+=pace*4;swing=.48*sin(f.step);
+            }
+          }else if(d<=1.52*f.size){
+            f.phase='windup';f.timer=.88;ring.visible=true;
+          }
+        }else if(f.phase==='windup'){
+          lift=2.68*Math.min(1,(.88-f.timer)*2.1,Math.max(.19,f.timer*6));
+          if(f.timer<=0){
+            if(d<2.08*f.size&&p.y<q.y+1.45){
+              const blocked=guard&&dx*sin(yaw)+dz*cos(yaw)>0&&vitals.block();
+              vitals.hit(blocked?Math.ceil(stats.damage/6):stats.damage);
+            }
+            ring.visible=false;sound.chop(2);f.phase='rest';f.timer=1.23;
+          }
+        }else if(f.timer<=0)f.phase='pursue';
+        body.position.y=.034*sin(3*now)+Math.abs(swing)*.12;
+        body.rotation.x=f.phase==='rest'?.31*f.timer:-lift*.06-f.flash;
+        for(const {leg,arm,side} of f.limbs){
+          leg.rotation.x=swing*side;
+          arm.rotation.x=-swing*side-lift-(f.phase==='rest'?.53*f.timer:0);
+        }
+      }
+      show(nearby);
+    }
+    return {start,leave,update,strike};
+  };
+})(Enoch);
+
+;
 // The surface arches lead to enclosed, walkable rooms with separate lighting.
 (function(W){
   const T=THREE,{PI,sin,cos,hypot}=Math;
@@ -5169,14 +5673,20 @@ Enoch.samples={
     return root;
   }
 
-  function chamber(room,dungeon,random){
+  const levels=4,spacing=46,drop=12,flat=11,tunnelLength=spacing-2*flat;
+  const crystal=[0x62c7e4,0x72dfb5,0xbe8eff,0xff9650];
+  function chamber(room,dungeon,random,level=0){
+    const up=level>0,down=!dungeon&&level<levels-1;
+    const opening=a=>(cos(a)>0?up:down)&&Math.abs(sin(a))<.31;
+    const radius=dungeon?14:flat+.08;
     const b=W.sceneryBatch(),light=W.sceneryBatch();
     const gray=[0x3a3849,0x48475c,0x59556a,0x49445a,0x534c60];
-    const floor=new T.Mesh(new T.CylinderGeometry(14,14,.4,48),
+    const floor=new T.Mesh(new T.CylinderGeometry(radius,radius,.4,48),
       new T.MeshStandardMaterial({color:dungeon?0x50405a:0x675c56,flatShading:true}));
     floor.position.y=-.2;room.add(floor);
     for(let i=0;i<36;i++){
       const a=i*PI/18,x=sin(a),z=cos(a);
+      if(opening(a))continue;
       for(let j=0;j<3;j++){
         const r=13-j*.43;
         rock(b,gray[(i+3*j)%5],x*r,j*3.2,z*r,1.89,3.24,1.8+random()*.42,i);
@@ -5201,14 +5711,16 @@ Enoch.samples={
       b.box(i%3?0x74646a:0x484153,sin(a)*r,.004,cos(a)*r,.055+random()*.32,.006,.05+random()*.18,0,a);
     }
     // Warm amber marks the return passage.
-    b.box(0x1c1421,0,1.8,10.42,3.7,4,.16);
-    for(const s of [-1,1]){
-      b.box(0x99552a,s*1.64,1.85,10.16,.31,3.86,.32);
-      light.box(0xffc45e,s*1.39,1.66,9.95,.22,.54,.22);
+    if(!up){
+      b.box(0x1c1421,0,1.8,10.42,3.7,4,.16);
+      for(const s of [-1,1]){
+        b.box(0x99552a,s*1.64,1.85,10.16,.31,3.86,.32);
+        light.box(0xffc45e,s*1.39,1.66,9.95,.22,.54,.22);
+      }
+      b.box(0xbb7635,0,3.48,10.12,3.97,.41,.36);
+      light.box(0xffde9d,0,1.75,10.29,2.63,3.48,.04);
+      for(let i=0;i<5;i++)b.box(0x6a432e,0,.04,9.9-i*.55,3.15,.07,.36);
     }
-    b.box(0xbb7635,0,3.48,10.12,3.97,.41,.36);
-    light.box(0xffde9d,0,1.75,10.29,2.63,3.48,.04);
-    for(let i=0;i<5;i++)b.box(0x6a432e,0,.04,9.9-i*.55,3.15,.07,.36);
     if(dungeon){
       // Sagging vaulted webs with radial strands and concentric threads.
       for(let j=0;j<7;j++){
@@ -5233,16 +5745,87 @@ Enoch.samples={
     }else{
       for(let j=0;j<10;j++){
         const a=.52+j*.58;
+        if(opening(a))continue;
         for(let k=0;k<5;k++){
           const h=.44+random()*1.47;
-          light.add(new T.ConeGeometry(.17,h,5),k%2?0x5eb5c4:0x428eaa,
+          light.add(new T.ConeGeometry(.17,h,5),k%2?crystal[level]:0x428eaa,
             10.45*sin(a)+random()-.5,h*.38,10.45*cos(a)+random()-.5,.2,0,random()-.5);
         }
       }
     }
     b.build(room,'Cavern');light.build(room,'Cave lights',false);
   }
-  function deposit(tier){
+  function ramp(parent,level,random){
+    const b=W.sceneryBatch(),light=W.sceneryBatch(),tilt=-Math.atan(drop/tunnelLength);
+    const run=hypot(drop,tunnelLength),paint=crystal[level+1];
+    const root=new T.Group();root.name='Mine ramp';
+    root.position.set(0,-level*drop,-level*spacing-flat);parent.add(root);
+    b.box(0x61544b,0,-drop/2-.18,-tunnelLength/2,5.8,.32,run+.35,tilt);
+    b.box(0x292332,0,7.6-drop/2,-tunnelLength/2,7.8,1.2,run+2,tilt);
+    for(const s of [-1,1]){
+      b.box(0x41394d,s*3.45,3.4-drop/2,-tunnelLength/2,1.08,8.6,run+4,tilt);
+      b.box(0x352e34,s*.69,.052-drop/2,-tunnelLength/2,.092,.084,run+.3,tilt);
+      b.box(0xad9490,s*.69,.096-drop/2,-tunnelLength/2,.065,.021,run+.3,tilt);
+    }
+    for(let i=0;i<=24;i++){
+      const z=-tunnelLength*i/24,y=-drop*i/24;
+      b.box(i%2?0x633f30:0x7b5037,0,y+.01,z,1.93,.07,.23,tilt);
+      for(const s of [-1,1]){
+        const x=s*(3.72+.2*random());
+        for(let j=0;j<3;j++)rock(b,j%2?0x433d50:0x534c5d,x,y+.28+j*2.46,z,1.26,2.16,1.41,random()*PI);
+        if(i%6===0){
+          b.box(0x804829,s*2.5,y+2.34,z,.28,5.7,.35);
+          b.box(0x25202a,s*2.5,y+.56,z,.32,.45,.38);
+          b.box(0x73452b,s*2.13,y+3.97,z,.24,1.72,.3,0,0,-s*.76);
+          light.box(i%12?paint:0xffc36b,s*2.27,y+2.12,z,.22,.51,.29);
+          for(const h of [1.82,2.42])b.box(0x30232b,s*2.27,y+h,z,.31,.1,.35);
+        }else if(i%3===0){
+          for(let j=0;j<3;j++)light.add(new T.OctahedronGeometry(1).scale(.115,.29+.13*j,.105),paint,s*(2.1+j*.18),y+.18,z,.12,0,s*(.43-.18*j));
+        }
+      }
+      if(i%6===0)b.box(0x8d5935,0,y+4.68,z,5.42,.31,.45);
+    }
+    b.build(root,'Sloping mine tracks');light.build(root,'Shaft lanterns',false);
+  }
+  // Allocate veins before visiting any mine. The order of exploration never
+  // consumes world randomness. Each bit selects one possible ore in the mix.
+  const ores=[
+    {name:'Stone',material:1,pick:0,colors:[0xb8bcca,0x9195a4]},
+    {name:'Iron',material:2,pick:1,colors:[0xe0713c,0xe3915e]},
+    {name:'Diamond',material:3,pick:2,colors:[0x0de8e3,0x50baff]},
+    {name:'Coal',material:14,pick:0,colors:[0x12131b,0x252331]}
+  ];
+  function planMines(sites,random){
+    const limit=(1<<ores.length)-1;
+    const mixes=Array.from({length:limit},(_,i)=>i+1);
+    // Shuffle the complete set so even a world full of tiny mines has
+    // everything needed for tool upgrades. Remaining mines roll freely.
+    for(const site of sites){
+      if(site.dungeon)continue;
+      const mask=mixes.length?mixes.splice(Math.floor(random()*mixes.length),1)[0]:1+Math.floor(random()*limit);
+      const types=ores.filter((ore,i)=>mask&(1<<i));
+      site.plan=[];
+      for(let depth=0;depth<levels;depth++){
+        const weights=types.map(ore=>(1+random()*3)*(ore.pick===2?.25+.35*depth:1));
+        const total=weights.reduce((a,b)=>a+b,0);
+        for(const sign of [-1,1]){
+          const count=2+Math.floor(random()*3);
+          for(let i=0;i<count;i++){
+            // Keep a clear route through the middle, including both ramps.
+            const a=sign*(.49+(PI-.98)*(i+.5+(random()-.5)*.22)/count);
+            const r=6.65+random()*1.8;
+            let choice=total*random(),k=0;
+            while(k<weights.length-1&&(choice-=weights[k])>0)k++;
+            site.plan.push({ore:types[k],x:r*sin(a),y:-depth*drop,z:r*cos(a)-depth*spacing,yaw:random()*2*PI});
+          }
+        }
+      }
+      // Reserve a random spot for each selected ore, even the rare ones.
+      const free=site.plan.slice();
+      for(const ore of types)free.splice(Math.floor(random()*free.length),1)[0].ore=ore;
+    }
+  }
+  function deposit(ore){
     const b=W.sceneryBatch(),spark=W.sceneryBatch(),root=new T.Group();
     for(let i=0;i<7;i++){
       const a=i*2.4;
@@ -5250,56 +5833,83 @@ Enoch.samples={
     }
     for(let i=0;i<10;i++){
       const a=i*2.4,h=.58+.22*sin(i*11);
-      const color=[0,i%2?0xb8bcca:0x9195a4,i%2?0xe0713c:0xe3915e,i%2?0x0de8e3:0x50baff][tier];
+      const color=ore.colors[i%2];
       const x=.68*sin(a),z=.7*cos(a),y=.76+.06*i;
-      if(tier===3){
+      if(ore.name==='Diamond'){
         b.add(new T.OctahedronGeometry(1).scale(.25,h,.25),color,x,y,z,.45*cos(a),a,-.55*sin(a));
         spark.add(new T.OctahedronGeometry(.12),0x75fff8,x,y+h*.71,z);
+      }else if(ore.name==='Coal'){
+        b.add(new T.IcosahedronGeometry(1).scale(.43,h*.77,.39),color,x,y,z,.4,a,.3);
+        b.box(0x696779,x*1.26,y+.09,z*1.26,.21,.04,.18,.36,-a,.49);
       }else rock(b,color,x,y,z,.32,h*.61,.33,a);
     }
-    b.build(root,'Seam');if(tier===3)spark.build(root,'Crystal highlights',false);
-    root.name=['','Stone vein','Iron vein','Diamond vein'][tier];
+    b.build(root,'Seam');if(ore.name==='Diamond')spark.build(root,'Crystal highlights',false);
+    root.name=ore.name+' vein';
     return root;
   }
-  W.caves=function(scene,forest,sound,vitals,work,change){
-    const random=W.random(Math.floor(W.worldRoll()*4294967296)),sites=[];
-    const models=[entry(false),entry(true)];
-    // Sample dry ground with a downhill approach. Keep existing events clear.
-    function place(min,max,count,mountain=false,dungeon=false){
-      for(let i=0;i<3600&&count;i++){
+  // The door faces downhill. The back of each mine sits against a rising
+  // slope, with a clear walk out onto the lower part of the mountain.
+  W.mineSites=function(random,forest){
+    const sites=[];
+    function place(min,max,count,dungeon=false){
+      for(let i=0;i<5000&&count;i++){
         const a=random()*2*PI,r=min+random()*(max-min);
-        const x=sin(a)*r+(max<70?W.spawn.x:0),z=cos(a)*r+(max<70?W.spawn.z:0);
-        const y=W.ground(x,z);
-        if(mountain?(y<12||y>115):y!==0)continue;
-        if(hypot(x-W.spawn.x,z-W.spawn.z)<26||hypot(x-W.starter.x,z-W.starter.z)<14||
-          [W.pass,...W.falls].some(t=>hypot(t.x-x,t.z-z)<66)||sites.some(t=>hypot(t.x-x,t.z-z)<40))continue;
+        const x=sin(a)*r,z=cos(a)*r,y=W.ground(x,z);
+        if(dungeon?(y<12||y>115):(y<1.5||y>30))continue;
+        if([W.pass,...W.falls].some(t=>hypot(t.x-x,t.z-z)<66)||sites.some(t=>hypot(t.x-x,t.z-z)<40))continue;
         const dx=W.ground(x-1,z)-W.ground(x+1,z),dz=W.ground(x,z-1)-W.ground(x,z+1);
-        const yaw=mountain?Math.atan2(dx,dz):Math.atan2(W.spawn.x-x,W.spawn.z-z);
-        const s=sin(yaw),c=cos(yaw);
-        if(!mountain&&(forest.blocked(x,0,z,5.8)||[0,1,2,3].some(j=>W.ground(x+(j%2?5:-5),z+(j<2?5:-5))!==0)))continue;
-        if(mountain&&(hypot(dx,dz)>2.8||Math.abs(W.ground(x+s*4,z+c*4)-y)>5))continue;
-        const model=models[+dungeon].clone();
-        model.name=dungeon?'Spider dungeon':'Cave entrance';
-        // Origin of the visible doorway sits on the slope, in front of the rock.
-        model.position.set(x-s,y,z-c);model.rotation.y=yaw;scene.add(model);
-        sites.push({x,y,z,yaw,s,c,dungeon,model,label:dungeon?'Enter dungeon':'Enter cave',veins:[]});count--;
+        const yaw=Math.atan2(dx,dz),s=sin(yaw),c=cos(yaw);
+        if(hypot(dx,dz)>2.8||Math.abs(W.ground(x+s*4,z+c*4)-y)>5)continue;
+        if(!dungeon){
+          if(W.ground(x-s*32,z-c*32)<y+8||W.ground(x-s*4,z-c*4)<y+.4)continue;
+          if(W.ground(x+s*4,z+c*4)>y||forest.blocked(x+s*3,0,z+c*3,3))continue;
+          if([-1,1].some(sign=>Math.abs(W.ground(x+sign*c*2,z-sign*s*2)-y)>1.05))continue;
+        }
+        sites.push({x,y,z,yaw,s,c,dungeon,label:dungeon?'Enter dungeon':'Enter cave',veins:[]});count--;
       }
       return count;
     }
-    if(place(290,490,1,true,true))place(285,600,1,true,true);
-    place(32,58,1);place(68,292,12);place(300,495,5,true);place(785,975,7);
+    if(place(290,490,1,true))place(285,600,1,true);
+    const remaining=place(312,432,25);
+    if(remaining)place(312,535,remaining);
+    planMines(sites,random);
+    return sites;
+  };
+  W.caves=function(scene,forest,sound,vitals,work,change){
+    const random=W.random(Math.floor(W.worldRoll()*4294967296));
+    const sites=W.mineSites(random,forest),models=[entry(false),entry(true)];
+    for(const site of sites){
+      const {x,y,z,yaw,s,c,dungeon}=site;
+      const model=site.model=models[+dungeon].clone();
+      if(!dungeon)model.userData.ores=[...new Set(site.plan.map(n=>n.ore.name))];
+      model.name=dungeon?'Spider dungeon':'Cave entrance';
+      model.position.set(x-s,y,z-c);model.rotation.y=yaw;scene.add(model);
+    }
     const room=new T.Scene(),mine=new T.Group(),lair=new T.Group();
     room.name='Underground';room.background=new T.Color(0x181628);room.fog=new T.FogExp2(0x201c33,.038);
     room.add(mine,lair,new T.HemisphereLight(0xdee9ff,0x9e7d84,1));
-    chamber(mine,false,random);chamber(lair,true,random);
+    for(let i=0;i<levels;i++){
+      const hall=new T.Group();hall.name='Mine chamber '+(i+1);
+      hall.position.set(0,-i*drop,-i*spacing);mine.add(hall);
+      chamber(hall,false,random,i);
+      if(i<levels-1)ramp(mine,i,random);
+    }
+    chamber(lair,true,random);
     const glow=new T.PointLight(0xffbe85,42,14,1.6);
     const rim=new T.PointLight(0x529fff,86,21,1.5);
     rim.position.set(0,4,-5);room.add(glow,rim);
     const boss=W.spider(lair,sound,vitals,work);
-    const ore=[null,deposit(1),deposit(2),deposit(3)];
+    const enemies=W.mineEnemies(mine,sound,vitals,levels,spacing,drop);
+    const deposits=new Map(ores.map(ore=>[ore,deposit(ore)]));
     const exit={x:0,y:1.8,z:9.9,label:'Leave'};
     const prompt=document.createElement('div');prompt.id='vein';prompt.hidden=true;document.body.append(prompt);
     let active=null,focus=null;
+    function floor(x,z){
+      if(!active||active.dungeon)return 0;
+      const d=Math.max(0,Math.min((levels-1)*spacing,-z));
+      return -drop*(Math.floor(d/spacing)+T.MathUtils.clamp((d%spacing-flat)/tunnelLength,0,1));
+    }
+    room.userData.floor=floor;
     function near(p){
       if(active)return hypot(p.x,p.z-9.9)<2.35?exit:null;
       return sites.find(t=>{
@@ -5309,7 +5919,12 @@ Enoch.samples={
     }
     function leave(){
       if(!active)return;
-      for(const node of active.veins)mine.remove(node.mesh);
+      for(const node of active.veins){
+        mine.remove(node.mesh);
+        node.hits=node.ready=node.harvests=0;
+        node.mesh.visible=true;node.mesh.scale.y=1;
+      }
+      enemies.leave();
       active=null;focus=null;prompt.hidden=true;boss.leave();document.body.classList.remove('underground');
     }
     function travel(site){
@@ -5323,21 +5938,22 @@ Enoch.samples={
       if(site.dungeon)boss.start();
       else{
         if(!site.veins.length){
-          for(let i=0;i<6;i++){
-            const tier=1+Math.min(i,5-i),mesh=ore[tier].clone();
-            const a=(i+.92)*2*PI/6.84+(random()-.5)*.27;
-            const r=6.8+random()*1.65;
-            mesh.position.set(r*sin(a),0,r*cos(a));mesh.rotation.y=random()*PI;
-            site.veins.push({tier,mesh,ready:0,hits:0});
+          for(const {ore,x,y,z,yaw} of site.plan){
+            const mesh=deposits.get(ore).clone();
+            mesh.position.set(x,y,z);mesh.rotation.y=yaw;
+            site.veins.push({ore,mesh,ready:0,hits:0,harvests:0});
           }
         }
+        enemies.start();
         for(const n of site.veins)mine.add(n.mesh);
       }
       change(room,0,6.65,0);
     }
     function blocked(x,y,z,r,camera){
       if(active){
-        if(hypot(x,z)>10.38-r||y>7-r)return true;
+        const depth=active.dungeon?0:T.MathUtils.clamp(Math.round(-z/spacing),0,levels-1);
+        const inShaft=!active.dungeon&&z<=0&&z>=-(levels-1)*spacing&&Math.abs(x)<2.34-r;
+        if((!inShaft&&hypot(x,z+depth*spacing)>10.38-r)||y>floor(x,z)+7-r)return true;
         if(!camera&&active.dungeon&&boss.blocked(x,z))return true;
         return active.veins.some(n=>n.mesh.visible&&hypot(x-n.mesh.position.x,z-n.mesh.position.z)<.95+r);
       }
@@ -5354,12 +5970,15 @@ Enoch.samples={
         for(const t of sites)t.model.visible=(p.x-t.x)**2+(p.z-t.z)**2<(t.dungeon?700:250)**2;
         return;
       }
-      glow.position.set(p.x,2.9,p.z);
+      const ground=floor(p.x,p.z);
+      glow.position.set(p.x,ground+2.9,p.z);
+      rim.position.set(0,active.dungeon?4:ground+4,active.dungeon?-5:p.z-4);
       if(active.dungeon){boss.update(dt,p,now,guard,yaw);return}
+      enemies.update(dt,p,now,guard,yaw,active.veins);
       focus=null;
       let best=2.85;
       for(const n of active.veins){
-        n.mesh.visible=now>=n.ready;
+        if(!n.mesh.visible&&now>=n.ready&&p.distanceTo(n.mesh.position)>1.23)n.mesh.visible=true;
         if(!n.mesh.visible)continue;
         const dx=n.mesh.position.x-p.x,dz=n.mesh.position.z-p.z,d=hypot(dx,dz);
         if(d<best&&-dx*sin(yaw)-dz*cos(yaw)>d*.32){focus=n;best=d}
@@ -5369,16 +5988,21 @@ Enoch.samples={
     }
     function swing(p,yaw,item,now){
       if(active.dungeon){sound.slash(boss.strike(p,yaw,item));return}
-      if(!focus)return;
-      const n=focus;
-      if(item.type!=='pickaxe'||item.tier<n.tier-1){
-        work.message(['','Wood','Stone','Iron'][n.tier]+' pickaxe required');return;
+      if(!focus||item.type!=='pickaxe'){
+        if(enemies.strike(p,yaw,item)){sound.slash(true);return}
+        if(!focus){sound.slash(false);return}
       }
-      n.hits+=1+item.tier-(n.tier-1);
+      const n=focus;
+      if(item.type!=='pickaxe'||item.tier<n.ore.pick){
+        work.message(W.materials[n.ore.pick]+' pickaxe required');return;
+      }
+      n.hits+=1+item.tier-n.ore.pick;
       sound.mine(n.hits>=3);
       if(n.hits>=3){
-        n.hits=0;n.ready=now+90;n.mesh.visible=false;focus=null;prompt.hidden=true;
-        work.collect(n.tier,6);
+        // Initial harvest plus two regrowths per vein per visit.
+        n.harvests++;n.hits=0;n.ready=n.harvests<3?now+90:Infinity;
+        n.mesh.visible=false;focus=null;prompt.hidden=true;
+        work.collect(n.ore.material,6);
       }
       n.mesh.scale.y=1-n.hits*.16;
     }
@@ -5395,7 +6019,7 @@ Enoch.samples={
       document.getElementById('caveBearing').textContent='Nearest cave · '+describe(closest);
       document.getElementById('bossBearing').textContent='Mountain dungeon · '+describe(sites.find(t=>t.dungeon));
     }
-    return {blocked,update,near,travel,leave,swing,directions,room,get site(){return active},get inside(){return !!active}};
+    return {blocked,update,near,travel,leave,swing,directions,room,floor,get site(){return active},get inside(){return !!active}};
   };
 })(Enoch);
 
@@ -5532,6 +6156,8 @@ Enoch.samples={
         }else if(item.kind==='rock'){
           mesh=new T.Mesh(new T.DodecahedronGeometry(.21),new T.MeshLambertMaterial({color:0x8b949b}));
           mesh.scale.set(1.3,.83,1.1);
+        }else if(item.type==='balloon'){
+          mesh=W.balloonModel();mesh.scale.setScalar(.43);
         }else if(item.kind==='armour'||item.kind==='accessory'){
           const box=W.sceneryBatch();mesh=new T.Group();
           box.box(W.armourColours[item.tier],0,0,0,.5,.34,.38);
@@ -5579,12 +6205,12 @@ Enoch.samples={
         const x=W.wrap(q.x+v.x*h),z=W.wrap(q.z+v.z*h);
         const y=q.y+v.y*h-4.905*h*h;
         v.y-=9.81*h;
-        if(room&&y>6.7)v.y=-Math.abs(v.y)*.3;
+        if(room&&y>delve.floor(x,z)+6.7)v.y=-Math.abs(v.y)*.3;
         if(room?delve.blocked(x,y,z,.15,false):solid(x,y,z,.15,true)){
           v.x*=-.15;v.z*=-.15;
         }else{q.x=x;q.z=z}
         if(t.thrown)mesh.rotation.x-=h*8;
-        const floor=(room?0:Math.max(W.ground(q.x,q.z),W.waterLevel))+.18;
+        const floor=(room?delve.floor(q.x,q.z):Math.max(W.ground(q.x,q.z),W.waterLevel))+.18;
         q.y=Math.max(floor,y);
         if(y<=floor){t.air=false;t.landed=now;break}
       }
@@ -5605,7 +6231,7 @@ Enoch.samples={
               if(!t.room)garden.sprout(q,now);
               remove(t);continue;
             }
-            q.y=(t.room?0:Math.max(W.ground(q.x,q.z),W.waterLevel))+.18-.39*age/1200;
+            q.y=(t.room?delve.floor(q.x,q.z):Math.max(W.ground(q.x,q.z),W.waterLevel))+.18-.39*age/1200;
           }
         }else if(item.kind==='woods')mesh.geometry=now>=item.rotsAt?woods.held.userData.moldy:woods.held.userData.fresh;
         if(t.air)continue;
@@ -6150,9 +6776,9 @@ Enoch.samples={
     const now=W.uniforms.seconds.value;
     if(fallen||keys.has('block')||inventory.equipped?.type==='watch'||now-swingAt<cooldown-1e-7)return;
     inventory.useHeld(item=>{
+      if(item.type==='lead')return;
       swingAt=now;
       cooldown=item.kind==='rock'?.55:[.5,.44,.39,.34][item.tier];
-      if(item.type==='lead')return;
       if(delve.inside){delve.swing(p,yaw,item,now);return}
       if(farm.strike(p,yaw,item,now))return;
       if(item.type==='hoe'){
@@ -6171,7 +6797,7 @@ Enoch.samples={
       else if(hits)work.message('Tree  ·  '+hits+' / 10');
     });
   }
-  const mouse=W.mouse(canvas,(dx,dy)=>look(dx,dy,settings.sensitivity),settings,useItem);
+  const mouse=W.mouse(canvas,(dx,dy)=>look(dx,dy,settings.sensitivity),settings,useItem,inventory.quickMove);
   // Listen on the window so the scroll wheel still works during pointer lock.
   addEventListener('wheel',e=>{
     if(settings.paused||fallen||e.target.closest?.("#inventory"))return;
@@ -6237,13 +6863,14 @@ Enoch.samples={
       back.z-=Math.sin(yaw)*offset;
       back.normalize();
     }
-    const eye=Math.max(p.y+(vitals.small?1.06:1.65),W.waterLevel+.24);
-    const base=Math.max(W.waterLevel+.32,eye-(vitals.small?.2:.45)*clamp(arm/2.5,0,1));
+    const water=delve.inside?-Infinity:W.waterLevel;
+    const eye=Math.max(p.y+(vitals.small?1.06:1.65),water+.24);
+    const base=Math.max(water+.32,eye-(vitals.small?.2:.45)*clamp(arm/2.5,0,1));
     const distance=arm;
     let length=distance;
     for(let t=.08;t<distance+.08;t+=.08){
       const d=Math.min(distance,t);
-      const h=delve.inside?0:Math.max(W.waterLevel,W.ground(p.x+back.x*d,p.z+back.z*d));
+      const h=delve.inside?delve.floor(p.x+back.x*d,p.z+back.z*d):Math.max(W.waterLevel,W.ground(p.x+back.x*d,p.z+back.z*d));
       if(base+back.y*d<h+.23||solid(p.x+back.x*d,base+back.y*d,p.z+back.z*d,.1,true)){length=Math.max(0,d-.1);break}
     }
     const firstPerson=length<.52;
@@ -6284,7 +6911,7 @@ Enoch.samples={
     else offset.set(0,2.55,1.96).applyAxisAngle(up,yaw+1.02).multiplyScalar(scale);
     camera.position.copy(target).add(offset);
     const c=camera.position;
-    c.y=Math.max(c.y,(delve.inside?0:W.ground(c.x,c.z))+.5,W.waterLevel+1);
+    c.y=delve.inside?Math.max(c.y,delve.floor(c.x,c.z)+.5):Math.max(c.y,W.ground(c.x,c.z)+.5,W.waterLevel+1);
     if(tumble){
       c.z=Math.min(c.z,W.pass.z+10.3);
       c.y=Math.min(c.y,W.pass.y+10.3);
@@ -6382,19 +7009,19 @@ Enoch.samples={
     for(let remaining=dt;remaining>0;remaining-=1/90){
       const step=Math.min(remaining,1/90);
       const dx=dir.x*speed*step,dz=dir.z*speed*step;
-      const terrain=indoor?0:falls.floor(p.x,p.y,p.z);
-      const rise=!indoor&&grounded?falls.floor(p.x+dx,p.y,p.z+dz)-terrain:0;
+      const terrain=indoor?delve.floor(p.x,p.z):falls.floor(p.x,p.y,p.z);
+      const rise=grounded?(indoor?delve.floor(p.x+dx,p.z+dz):falls.floor(p.x+dx,p.y,p.z+dz))-terrain:0;
       const horizontal=Math.hypot(dx,dz);
       const scale=horizontal?horizontal/Math.hypot(horizontal,rise):1;
       const previousX=p.x,previousZ=p.z;
       const x=W.wrap(p.x+dx*scale),z=W.wrap(p.z+dz*scale);
       if(!solid(x,p.y+.44,p.z,.24))p.x=x;
       if(!solid(p.x,p.y+.44,z,.24))p.z=z;
-      const surface=indoor?0:falls.floor(p.x,p.y,p.z);
+      const surface=indoor?delve.floor(p.x,p.z):falls.floor(p.x,p.y,p.z);
       const crown=p.y>=W.treeHeight&&forest.blocked(p.x,W.treeHeight-.01,p.z,.24)?W.treeHeight:-Infinity;
       const roof=!indoor&&builder.roof(p.x,p.z);
       const floor=Math.max(surface,crown,roof&&p.y>=3?3:-Infinity);
-      const ceiling=(indoor?7:roof&&p.y<3?2.71:Infinity)-(vitals.small?1.24:1.82);
+      const ceiling=(indoor?surface+7:roof&&p.y<3?2.71:Infinity)-(vitals.small?1.24:1.82);
       if(grounded&&p.y>terrain+.1&&floor<p.y-.1&&surface>=W.waterLevel)grounded=false;
       if(flying){
         if(liftTo>p.y){
@@ -6405,7 +7032,7 @@ Enoch.samples={
         }
         p.y=clamp(p.y,Math.max(floor,Math.max(surface,W.waterLevel)+.65),Math.min(ceiling,W.flightCeiling));
       }else{
-        const depth=W.waterLevel-floor;
+        const depth=indoor?-Infinity:W.waterLevel-floor;
         if(!grounded&&!swimming){
           const before=p.y,previousVy=vy;
           p.y+=vy*step-.5*9.81*step*step;
@@ -6447,7 +7074,7 @@ Enoch.samples={
     let activity='rest';
     if(swimming)activity=travel>0?'swim':'tread';
     else if(!flying&&travel>0)activity=sprint?'sprint':'walk';
-    sound.move(grounded||swimming?travel:0,swimming,p.y<W.waterLevel,sprint,vitals.small);
+    sound.move(grounded||swimming?travel:0,swimming,!indoor&&p.y<W.waterLevel,sprint,vitals.small);
     vitals.update(dt,activity);
     visions(p,vitals.visions);
     document.body.classList.toggle('drowning',vitals.drowning);
@@ -6466,8 +7093,8 @@ Enoch.samples={
       hotbar.classList.toggle('cooling',cooling);
       hotbar.style.setProperty('--ready',clamp((now-swingAt)/cooldown,0,1));
     }
-    const swing=Math.sin(Math.PI*clamp((now-swingAt)/.34,0,1));
-    hiker.update(p,dir,dt,travel,!grounded,first,yaw,mouse.aiming,flying,pitch,swimming,inventory.equipped,swing,guard);
+    const progress=clamp((now-swingAt)/Math.min(.36,cooldown),0,1);
+    hiker.update(p,dir,dt,travel,!grounded,first,yaw,mouse.aiming,flying,pitch,swimming,inventory.equipped,progress,guard,vy);
     farm.drawLead(hiker.leadGrip,p);
     if(vitals.dead){
       const velocity=dir.clone().multiplyScalar(speed);
