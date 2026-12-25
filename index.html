@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Enoch World</title>
-<link rel="stylesheet" href="src/game.css?v=7a0c3e4">
+<link rel="stylesheet" href="src/game.css?v=a65a7ef">
 </head>
 <body class="starting">
 <canvas id="world" aria-label="Open grassland surrounded by climbable mountains"></canvas>
@@ -43,10 +43,11 @@
     </div>
     <div id="wardrobe" hidden>
       <div id="styleTabs" role="group" aria-label="Customize">
-        <button aria-pressed="true">Clothes</button><button aria-pressed="false">Hat</button><button aria-pressed="false">Backpack</button>
+        <button aria-pressed="true">Clothes</button><button aria-pressed="false">Hats</button><button aria-pressed="false">Hair</button>
+        <button aria-pressed="false">Trim</button><button aria-pressed="false">Gear</button><button aria-pressed="false">Pack</button>
       </div>
       <div id="colours"></div>
-      <button id="turnHiker">Turn around</button>
+      <div class="previewTools"><button id="turnHiker">Turn around</button><button id="resetColours">Reset colors</button></div>
     </div>
     <div class="startActions">
     <button id="customize" disabled>Customize</button>
@@ -161,6 +162,7 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
   </div>
   <div id="godPanel" role="tabpanel" aria-labelledby="godTab" hidden>
     <p>Press <b>N</b> or tap <b>Fly</b> to take off. Look up or down and move forward to climb or dive. Press N again to land.</p>
+    <p>Open <b>Backpack → Items → Creatures</b> outside to spawn animals, villagers, AI people and zombies. Villagers flee from zombies. AI people defend you. Zombies you place yourself stay after sunrise.</p>
     <p>Take any item from <b>Backpack → Items</b>. Press <b>B</b> or choose <b>Build structures</b> in Craft. Everything is free. Your stats stay at the levels you choose.</p>
     <div class="speed"><label for="godHealth">Health</label><output for="godHealth">100</output><input id="godHealth" type="range" min="1" max="100" value="100"></div>
     <div class="speed"><label for="godStamina">Stamina</label><output for="godStamina">100</output><input id="godStamina" type="range" min="0" max="100" value="100"></div>
@@ -188,7 +190,7 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
     <p>Stand close and press <b>E</b> or tap Interact. Your five hotbar slots fill first. Press <b>1–5</b> or tap a slot to hold an item. Left-click or tap the world to eat. Select the same slot to put it away.</p>
     <p>Open the backpack with <b>&#96;</b>. Drag an item or tap it and then tap another slot. An empty slot moves it. Two filled slots swap items. You can also press a hotbar key to swap. Hold <b>Shift</b> and right-click an item to put it in a free equipment slot or move it between the hotbar and backpack. Do the same on worn gear to take it off. The game keeps going while you pack.</p>
     <h2>Chop a tree</h2>
-    <p>Look in the grass near your starting spot for a stone. Stand close and face the trunk. Swing the stone 10 times to collect 6 wood. Wait for the gold bar on your slot to refill between swings. The elves’ home stays standing.</p>
+    <p>Look in the grass near your starting spot for a stone. Stand close and face the trunk. Swing the stone 10 times to fell the tree. Walk over the pile of logs to collect 5 wood. Hit the stump once with any pickaxe to remove it. Wait for the gold bar on your slot to refill between swings. The elves’ home stays standing.</p>
     <h2>Build and craft</h2>
     <p>In Survival, use <b>Backpack → Craft</b> to make one blueprint for each piece. A wall or door costs 2 wood. A fence costs 1 wood. A roof uses 3 wood directly. God mode builds for free.</p>
     <p>Press <b>B</b> or open <b>Backpack → Craft → Build structures</b>. Choose a piece and turn to aim on flat grass. Click or tap the world to build when the outline turns green. Choose Remove and click a piece to get its wood back. Press B or tap Done to finish.</p>
@@ -212,7 +214,8 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
     <p>Find the red banners in the mountains. Bring a sword, move out of the red circle before the spider pounces, then strike while she recovers. Hold <b>F</b> or the shield button while facing her to block. A block costs 10 stamina. Release to attack.</p>
     <p id="bossBearing"></p>
     <h2>Stay alive</h2>
-    <p>Eat to refill hunger. Apples and unpicked lion’s mane turn moldy after 15 minutes. At most two rotten apples hang from each tree. A moldy human who eats lion’s mane has a 10% chance to become a lion until respawn. Look for shaggy white <b>lion’s mane</b> on tree trunks. Each one restores 20 health, 20 hunger and 20 stamina. Rest on dry land to recover stamina. Swimming costs 5 stamina per second. Treading water costs 2.5. Once your stamina runs out, drowning costs 25 HP each second. Swim to wash off apple mold or moldy wings.</p>
+    <p>Zombies come out at 6 PM and disappear at 6 AM. Use a rock, axe or sword to fight. Face an attack and hold <b>F</b> or the shield to block. Walls and fences keep zombies out.</p>
+    <p>Eat to refill hunger. Apples and unpicked lion’s mane turn moldy after 15 minutes. At most two rotten apples hang from each tree. A moldy human who eats lion’s mane has a 10% chance to become a lion until respawn. Look for shaggy white <b>lion’s mane</b> on tree trunks. Each one restores 20 health, 20 hunger and 20 stamina. Walking restores 1 stamina every second. Standing still on land restores 3 every 1.5 seconds. At zero stamina, recovery starts after 2 seconds. Swimming costs 5 stamina per second. Treading water costs 2.5. Once your stamina runs out, drowning costs 25 HP each second. Swim to wash off apple mold or moldy wings.</p>
     <h2>Chicken of the woods</h2>
     <p>These orange fans grow on trunks. While moldy from an apple, touch a fresh orange fan to replace both arms with feathered wings. You keep control. Touch a moldy fan to grow green wings. Walk against their pull to overpower them. The wings take over again when you stop. Eating a moldy fan yourself or being fed one by the wings turns you into a moldy chicken.</p>
     <p>Bring <b>10 golden mushrooms</b> to the elves. Look for a tiny door in a spruce. Trade inside to become a regular chicken. Enter the mountain tunnel, dodge the cars and cross the golden gate to become human.</p>
@@ -268,5 +271,7 @@ Enoch World <small id="modeBadge" hidden>God</small></header>
 
 
 
-<script src="src/game.js?v=7a0c3e4"></script>
+
+
+<script src="src/game.js?v=a65a7ef"></script>
 </body></html>
