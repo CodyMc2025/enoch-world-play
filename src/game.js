@@ -2605,7 +2605,7 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       const code=normalize(e.code);
-      if(code==='Escape'||code==='Tab'||code==='Equal'||code==='KeyN'){cancel();return}
+      if(code==='Escape'||code==='Tab'||code==='Equal'||code==='KeyN'||e.key==='!'){cancel();return}
       if(!code||e.repeat||e.ctrlKey||e.altKey||e.metaKey||code==='Unidentified')return;
       const other=mapping.get(code);
       if(other)keys[other]=keys[pending];
@@ -2615,7 +2615,13 @@
     },true);
     display();
     return {
-      action:code=>code==='KeyN'&&W.mode==='god'?'fly':mapping.get(normalize(code)),cancel,
+      action(e){
+        // Check the typed character before the physical hotbar key. The
+        // exclamation mark can be on a different key on other layouts.
+        if(e.type==='keydown'&&W.mode==='survival'&&e.key==='!')return 'fly';
+        if(W.mode==='god'&&e.code==='KeyN')return 'fly';
+        return mapping.get(normalize(e.code));
+      },cancel,
       reset(){cancel();load();previous=[drag.value,lock.value];save()},
       get drag(){return Number(drag.value)},get lock(){return Number(lock.value)},
       get wheel(){return Number(wheel.value)},get walkLeft(){return touch.value==='left'}
@@ -2735,7 +2741,7 @@
       addEventListener('keydown',e=>{
         if(!start.hidden)return;
         if(inventory&&dialog.open&&e.code==='Escape'){close();return}
-        if(controls.action(e.code)===id&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.repeat){
+        if(controls.action(e)===id&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.repeat){
           e.preventDefault();
           if(dialog.open)close();else open();
         }
@@ -7458,9 +7464,9 @@ Enoch.samples={
     document.body.classList.toggle('swimming',active);
   }
   const flightButton=document.getElementById('fly');
-  flightButton.onclick=()=>{toggleFlight();flightButton.blur()};
+  flightButton.onclick=()=>{if(W.mode==='god')toggleFlight();flightButton.blur()};
   function toggleFlight(){
-    if(W.mode!=='god'||settings.paused||settings.browsing||fallen)return;
+    if(settings.paused||settings.browsing||fallen)return;
     if(delve.inside||vitals.wandering||eating.meal?.forced||(!flying&&(W.pass.inside||elves.inside||falls.underRock(p))))return;
     swim(false);
     flying=!flying;
@@ -7468,6 +7474,9 @@ Enoch.samples={
     grounded=false;
     vy=0;
     liftTo=flying?Math.max(p.y,Math.max(falls.floor(p.x,p.y,p.z),W.waterLevel)+3):0;
+    showFlight();
+  }
+  function showFlight(){
     document.body.classList.toggle('flying',flying);
     flightButton.setAttribute('aria-pressed',String(flying));
     flightButton.querySelector('span').textContent=flying?'Land':'Fly';
@@ -7499,7 +7508,7 @@ Enoch.samples={
   addEventListener('keydown',e=>{
     if(settings.paused||fallen||e.ctrlKey||e.metaKey||e.altKey)return;
     if(e.target.tagName==='BUTTON'&&(!settings.browsing||e.code==='Space'))return;
-    const action=controls.action(e.code);
+    const action=controls.action(e);
     if(!action||action==='inventory'||action==='settings')return;
     e.preventDefault();
     if(action==='build'){
@@ -7515,15 +7524,18 @@ Enoch.samples={
       if(!e.repeat)inventory.useSlot(Number(action.slice(4)));
       return;
     }
+    if(action==='fly'){
+      if(!e.repeat)toggleFlight();
+      return;
+    }
     keys.add(action);
     if(action==='pick'&&!e.repeat)inventory.take();
-    if(action==='fly'&&!e.repeat)toggleFlight();
     if(action==='jump'&&!e.repeat)jump();
     if(action==='farther')zoom(.75);
     if(action==='closer')zoom(-.75);
     if(action==='reset')wanted=defaultArm;
   });
-  addEventListener('keyup',e=>keys.delete(controls.action(e.code)));
+  addEventListener('keyup',e=>keys.delete(controls.action(e)));
   function look(dx,dy,sensitivity=1){
     const speed=.004*sensitivity;
     yaw-=clamp(dx,-180,180)*speed;
@@ -7691,7 +7703,7 @@ Enoch.samples={
     death.close();
     if(delve.inside){delve.leave();changeRoom(scene,W.spawn.x,W.spawn.z,0)}
     stop();swim(false);flying=false;grounded=true;
-    document.body.classList.remove('flying');
+    showFlight();
     vy=liftTo=yaw=shoulder=0;
     pitch=defaultPitch;arm=wanted=defaultArm;
     W.uniforms.fallen.value=0;
